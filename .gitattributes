@@ -1,2 +1,4 @@
 # cmd.exe reads a batch file line by line; keep the CRLF endings it expects.
 *.cmd text eol=crlf
+# Extensionless POSIX shell wrapper for Antigravity hooks.
+hooks/agy-hook text eol=lf
