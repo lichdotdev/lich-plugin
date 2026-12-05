@@ -3,22 +3,22 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "hooks/report-session-start.sh antigravity; printf '{}'",
+        "command": "\"hooks/agy-hook\" ok hooks/report-session-start.sh antigravity",
         "timeout": 5
       },
       {
         "type": "command",
-        "command": "hooks/report-state.sh busy; printf '{}'",
+        "command": "\"hooks/agy-hook\" ok hooks/report-state.sh busy",
         "timeout": 5
       },
       {
         "type": "command",
-        "command": "hooks/report-title.sh once; printf '{}'",
+        "command": "\"hooks/agy-hook\" ok hooks/report-title.sh once",
         "timeout": 5
       },
       {
         "type": "command",
-        "command": "hooks/report-touched.sh collect",
+        "command": "\"hooks/agy-hook\" pass hooks/report-touched.sh collect",
         "timeout": 5
       }
     ],
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "payload=$(cat); printf '%s' \"$payload\" | hooks/report-tool.sh; printf '%s' \"$payload\" | hooks/veto-subagent.sh antigravity || printf '{\"decision\":\"allow\"}'",
+            "command": "\"hooks/agy-hook\" pretool hooks/report-tool.sh hooks/veto-subagent.sh antigravity",
             "timeout": 15
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "hooks/report-touched.sh hold; printf '{}'",
+            "command": "\"hooks/agy-hook\" ok hooks/report-touched.sh hold",
             "timeout": 5
           }
         ]
@@ -49,12 +49,12 @@
     "Stop": [
       {
         "type": "command",
-        "command": "hooks/report-state.sh done; printf '{\"decision\":\"\"}'",
+        "command": "\"hooks/agy-hook\" stop hooks/report-state.sh done",
         "timeout": 5
       },
       {
         "type": "command",
-        "command": "hooks/report-title.sh; printf '{\"decision\":\"\"}'",
+        "command": "\"hooks/agy-hook\" stop hooks/report-title.sh",
         "timeout": 5
       }
     ]

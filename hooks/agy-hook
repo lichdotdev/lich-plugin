@@ -1,0 +1,34 @@
+#!/bin/sh
+# Runs an Antigravity hook command and prints the JSON verdict Antigravity
+# expects on stdout. Paired with agy-hook.cmd so a single `command` in
+# hooks.json works under both `sh -c` (Unix) and `cmd /c` (Windows).
+
+mode=$1
+shift
+
+case $mode in
+  ok)
+    "$@" >/dev/null 2>&1
+    printf '{}'
+    ;;
+  pass)
+    out=$("$@" 2>/dev/null)
+    [ -n "$out" ] && printf '%s' "$out" || printf '{}'
+    ;;
+  stop)
+    "$@" >/dev/null 2>&1
+    printf '{"decision":""}'
+    ;;
+  pretool)
+    tool_script=$1
+    veto_script=$2
+    harness=$3
+    payload=$(cat)
+    printf '%s' "$payload" | "$tool_script" >/dev/null 2>&1
+    printf '%s' "$payload" | "$veto_script" "$harness" 2>/dev/null || printf '{"decision":"allow"}'
+    ;;
+  *)
+    printf '{}'
+    ;;
+esac
+exit 0

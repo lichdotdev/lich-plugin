@@ -178,26 +178,25 @@ const eventsIn = (json) => json.hooks ?? json.lich
  */
 function splitVerdict(command) {
   const chained = command.match(ANTIGRAVITY_VETO_CHAIN)
-  if (chained) return { report: chained[1], stdout: chained[2] }
-  // The collect that hands Antigravity a held edit note prints its own verdict,
-  // `{}` when lich has nothing to say, which is every answer the stub gives.
-  if (/^hooks\/report-touched\.sh collect$/.test(command)) return { report: command, stdout: '{}' }
-  const m = command.match(/;\s*printf\s+'(.*)'\s*$/)
-  return m
-    ? { report: command.slice(0, m.index), stdout: m[1] }
-    : { report: command, stdout: '' }
+  if (chained) return { report: chained[1], stdout: '{"decision":"allow"}' }
+  const wrapped = command.match(/^"hooks\/agy-hook"\s+(ok|pass|stop)\s+(.+)$/)
+  if (wrapped) {
+    const stdout = wrapped[1] === 'stop' ? '{"decision":""}' : '{}'
+    return { report: wrapped[2], stdout }
+  }
+  return { report: command, stdout: '' }
 }
 
 /**
  * Antigravity's `PreToolUse` runs the tool report and the subagent veto as one
  * command, so the tool call gets one verdict: how it would merge two is not
- * measured. Both read the one payload, which the command keeps in a variable.
- * The verdict is the veto's: for a call that starts no subagent it answers the
- * allow the fallback spells, which is the stdout asserted here. The veto has
- * its own suite (subagent.test.mjs).
+ * measured. Both read the one payload, which `hooks/agy-hook pretool` keeps in
+ * a variable. The verdict is the veto's: for a call that starts no subagent it
+ * answers the allow the fallback spells, which is the stdout asserted here. The
+ * veto has its own suite (subagent.test.mjs).
  */
 const ANTIGRAVITY_VETO_CHAIN =
-  /^payload=\$\(cat\); printf '%s' "\$payload" \| (hooks\/[a-z-]+\.sh); printf '%s' "\$payload" \| hooks\/veto-subagent\.sh antigravity \|\| printf '(.*)'$/
+  /^"hooks\/agy-hook"\s+pretool\s+(hooks\/[a-z-]+\.sh)\s+hooks\/veto-subagent\.sh\s+antigravity$/
 
 /** The subagent veto is no report: subagent.test.mjs runs its registrations. */
 const VETO_SCRIPT = 'veto-subagent.sh'
