@@ -16,7 +16,9 @@ conversation_id() {
 # Claude Code's tool, Stop and StopFailure payloads name the model and the size
 # of its context window (from 2.1.345, measured on 2.1.346), no other event or
 # harness does. Without jq the two are matched side by side, as Claude Code
-# writes them, so a tool input's own `model` is never taken for the session's.
+# writes them, so a tool input's own `model` alone is not taken for the
+# session's. A tool input holding that same pair as an object is, being the last
+# match: lich drops a window whose model is not the conversation's.
 context_window() {
   if command -v jq >/dev/null 2>&1; then
     jq -r 'select((.model | type) == "string" and (.context_window.context_window_size | type) == "number")
