@@ -23,6 +23,7 @@ if [ -r "${0%/*}/conversation-id.sh" ]; then
 else
   echo "lich-plugin: hooks/conversation-id.sh missing; reporting without provider_session_id" >&2
   conversation_id() { :; }
+  context_window() { :; }
   from_subagent() { return 1; }
 fi
 
@@ -64,6 +65,10 @@ fi
 # needs no escaping, and none is left out rather than sent empty.
 provider_session_id=$(printf '%s' "$payload" | conversation_id)
 [ -n "$provider_session_id" ] && body="${body%\}},\"provider_session_id\":\"${provider_session_id}\"}"
+
+# The window Claude Code measured for the conversation, which lich reads its
+# context percent against (docs/session-state.md, The context window).
+body="${body%\}}$(printf '%s' "$payload" | context_window)}"
 
 # The token rides a header fed through stdin (printf is a builtin): a query
 # string or -H would put it in curl's command line, which every user on the

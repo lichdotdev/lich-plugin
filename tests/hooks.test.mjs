@@ -811,6 +811,57 @@ test('busy says nothing of the background work still running', async () => {
   })
 })
 
+// Claude Code 2.1.346's tool, Stop and StopFailure payloads, with the fields in
+// the order it writes them. The tool input names a model of its own, as the
+// Agent tool's does, and text spelling the pair, neither of which is the session's.
+const WINDOW_FIELDS = { model: 'claude-haiku-4-5', context_window: { context_window_size: 200000 } }
+const WINDOW_EVENTS = REGISTRATIONS.filter(
+  (r) =>
+    r.provider === 'claude' &&
+    r.endpoint === '/hook' &&
+    ['PreToolUse', 'PostToolUse', 'Stop', 'StopFailure'].includes(r.event),
+)
+
+test('every Claude Code event that measures the window has a report to carry it', () => {
+  assert.equal(WINDOW_EVENTS.length, 4)
+})
+
+for (const registration of WINDOW_EVENTS) {
+  for (const [how, env] of [['', {}], [' without jq', { PATH: binWithout('jq') }]]) {
+    const send = (fields) =>
+      withStub(async (stub) => {
+        const { session_id, ...payload } = JSON.parse(stdinFor(registration))
+        const result = await runHook(registration.command, {
+          env: { ...lichEnv(stub.port), ...env },
+          stdin: JSON.stringify({
+            session_id,
+            ...fields,
+            ...payload,
+            tool_name: 'Agent',
+            tool_input: {
+              model: 'opus',
+              prompt: JSON.stringify({ model: 'x', context_window: { context_window_size: 1 } }),
+            },
+          }),
+        })
+        assertHookSucceeded(result)
+        return assertHookHonoured('/hook', stub.requests[0]).body
+      })
+
+    test(`${registration.event} reports the model and the window Claude Code measured${how}`, async () => {
+      const body = await send(WINDOW_FIELDS)
+      assert.equal(body.model, 'claude-haiku-4-5')
+      assert.equal(body.window, 200000)
+      assert.equal(body.provider_session_id, PROVIDER_SESSION_ID.claude)
+    })
+
+    test(`${registration.event} from a Claude Code older than the window reports none${how}`, async () => {
+      const body = await send({})
+      assert.ok(!('model' in body) && !('window' in body), `sent ${JSON.stringify(body)}`)
+    })
+  }
+}
+
 for (const [script, argument] of [['report-state.sh', 'busy'], ['report-tool.sh', '']]) {
   const command = `"${ROOT}/hooks/${script}" ${argument}`
   test(`${script} names the conversation without jq`, async () => {

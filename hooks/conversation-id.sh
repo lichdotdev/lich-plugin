@@ -12,6 +12,22 @@ conversation_id() {
   fi
 }
 
+# context_window prints `,"model":…,"window":…` for a report's body, or nothing:
+# Claude Code's tool, Stop and StopFailure payloads name the model and the size
+# of its context window (from 2.1.345, measured on 2.1.346), no other event or
+# harness does. Without jq the two are matched side by side, as Claude Code
+# writes them, so a tool input's own `model` alone is not taken for the
+# session's. A tool input holding that same pair as an object is, being the last
+# match: lich drops a window whose model is not the conversation's.
+context_window() {
+  if command -v jq >/dev/null 2>&1; then
+    jq -r 'select((.model | type) == "string" and (.context_window.context_window_size | type) == "number")
+      | ",\"model\":\(.model | tojson),\"window\":\(.context_window.context_window_size)"' 2>/dev/null
+  else
+    sed -n 's/.*"model"[[:space:]]*:[[:space:]]*\("[^"\\]*"\)[[:space:]]*,[[:space:]]*"context_window"[[:space:]]*:[[:space:]]*{[[:space:]]*"context_window_size"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/,"model":\1,"window":\2/p' | head -n 1
+  fi
+}
+
 # Claude Code fires the session's tool hooks for its subagents too, adding
 # `agent_id` (measured on 2.1.302), and their tools keep running after the
 # session's Stop. Without jq the match is not anchored to the top level, so a
