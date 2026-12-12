@@ -152,6 +152,19 @@ turn that started when it finished. oh-my-pi needs neither: it holds its
 `"status":"running"` or `"fullyIdle":false` anywhere in the payload instead of
 in those fields.
 
+## The context window
+
+Claude Code's transcript names the model and not the size of its context window,
+so lich would have to guess it. The payloads of `PreToolUse`, `PostToolUse`, `Stop`
+and `StopFailure` say both from 2.1.345 on (`model` and
+`context_window.context_window_size`, measured on 2.1.346), and `report-tool.sh`
+and `report-state.sh` send them as `model` and `window`. `SessionStart`,
+`UserPromptSubmit`, `Notification` and `SessionEnd` name neither, and no other
+harness does on a hook: those reports carry no pair, and lich falls back to what
+it did before. A subagent's tool events name the subagent's own model and window,
+and are never sent (A subagent's tool calls, below). Without `jq` the two are read
+only where they sit side by side, as Claude Code writes them.
+
 ## Compacting
 
 No client reports `compacting`. The Claude Code mod that bracketed

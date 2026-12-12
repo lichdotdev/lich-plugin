@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Needs the lich that reads the context window off a state report. This release is
+a minor so that an older lich never installs it.
+
+### Added
+
+- **lich shows a Claude Code session's context percent against the window Claude
+  Code itself measured.** From Claude Code 2.1.345 the tool and turn-end reports
+  name the model and the size of its context window (`model`, `window`). An older
+  Claude Code and the other harnesses send nothing new.
+
 ## [0.23.0] - 2026-11-23
 
 Needs the lich that understands background work.

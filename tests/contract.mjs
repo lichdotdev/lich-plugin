@@ -169,9 +169,10 @@ export function matchingAcceptCase(endpoint, body) {
  * Fields the contract makes optional on every report to an endpoint, so they
  * ride any accepted shape rather than the one case that shows them; the value
  * must still match that case's. session-state.md: `provider_session_id` names
- * the conversation on any state report, and one without it is taken as before.
+ * the conversation on any state report, and one without it is taken as before;
+ * `model` and `window` may ride any state too.
  */
-const ANY_SHAPE = { '/hook': ['provider_session_id'] }
+const ANY_SHAPE = { '/hook': ['provider_session_id', 'model', 'window'] }
 
 /**
  * Fields whose value is whatever the provider gave, blank included, so only

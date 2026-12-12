@@ -24,11 +24,11 @@ for file in session-start.jsonl session-title.jsonl; do
   echo "refreshed $file at $ref"
 done
 
-# session-state gained `background` on the done report in lich's commit
-# bb6c4a07 (fix/turn-end-background-work), in no release yet, so it is read at
-# that commit. Once a release ships it, move tests/lich-ref to that release and
-# put the file back in the loop above.
-unreleased=bb6c4a0729e237d4d08a33553ee2f0d4168cbd8c
+# session-state gained `background` on the done report and `model` + `window` on
+# any state (feat/claude-hook-context-window in lich), in no release yet, so it is
+# read at the commit below. Once a release ships it, move tests/lich-ref to that
+# release and put the file back in the loop above.
+unreleased=86a35d0e7b3fb7312420c61a23d7299b6a52e07e
 curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/hooks/fixtures/session-state.jsonl" \
   -o "$here/fixtures/session-state.jsonl"
 echo "refreshed session-state.jsonl at $unreleased (unreleased)"
