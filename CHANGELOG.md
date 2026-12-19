@@ -10,7 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Needs the lich that reads the context window off a state report. This release is
 a minor so that an older lich never installs it.
 
+The bot-access check below is the 0.25 contract: the release that ships it is
+0.25.0, installed by the lich whose ceiling is 0.26.0.
+
 ### Added
+
+- **A bot's git switches hold in every session that works for it.** Before a
+  shell command or an MCP tool runs, a new pre-tool hook (`hooks/bot-access.sh`,
+  and the opencode and oh-my-pi modules) asks lich's `/bot-access`, and turns
+  its deny into the harness's own refusal with lich's reason. Registered for
+  Claude Code (and Cursor CLI's terminal through it), Codex, Antigravity,
+  opencode 1 and oh-my-pi; lich registers it for Kiro CLI and Crush. While the
+  session is locked and lich does not answer, the hook refuses git, `gh` and
+  `glab` commands and MCP merge tools on its own.
 
 - **lich shows a Claude Code session's context percent against the window Claude
   Code itself measured.** From Claude Code 2.1.345 the tool and turn-end reports

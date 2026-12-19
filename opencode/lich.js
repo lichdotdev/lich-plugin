@@ -4,11 +4,14 @@
 // opencode loads a module rather than running a script, so this one file plays
 // the part the hooks/*.sh scripts play on the other harnesses. Same transport,
 // same payloads, same rule: outside lich it is a no-op, and it never fails the
-// user's turn. It blocks in two places, because there the answer is what the
-// model reads: a `task` call waiting on lich's veto (vetoReason), and a write
-// waiting on lich's edit note (touchedNote), both below.
+// user's turn. It blocks in three places, because there the answer is what the
+// model reads: a `task` call waiting on lich's veto (vetoReason), a shell
+// command or an MCP tool waiting on the bot's git access (botAccessDenial), and
+// a write waiting on lich's edit note (touchedNote), all below.
 
-// Fire and forget. No report is awaited but two: opencode awaits its hooks, so a
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+
+// Fire and forget. No report is awaited but three: opencode awaits its hooks, so a
 // slow or dead listener would sit in front of the agent's next step. The
 // environment is read per report rather than at import, so a module loaded
 // outside lich stays a no-op instead of a cached decision.
@@ -57,6 +60,75 @@ async function vetoReason(body) {
   } catch {
     return undefined
   }
+}
+
+// lich's say on a shell command or an MCP tool, for a session working for a bot
+// whose git access the person switched off in part (docs/bot-access.md). The
+// call waits for it, 5 seconds at most. Each answer's `locked` is kept in a
+// file the scripts share, and when lich does not answer while that file
+// exists, a git, gh or glab command or an MCP merge tool is refused with this
+// module's own reason: letting it through would hand the bot back what the
+// person switched off. Resolves to the reason of a refusal, or undefined.
+const BOT_ACCESS_WAIT_MS = 5000
+const COMMAND_SEPARATOR = /&&|\|\||[;|&\n"'()`]/
+const SKIPPED_PREFIXES = /^\s*(([A-Za-z_][A-Za-z0-9_]*=\S*|env|sudo|command|exec|time|nohup|xargs|[!{])\s+)*/
+const GIT_COMMAND = /^(\S*\/)?(git|gh|glab)(\s|$)/
+const MERGE_TOOL = /merge_pull_request|merge_merge_request/
+const BOT_ACCESS_UNCHECKED =
+  "lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person."
+
+// Cut at quotes and parentheses too, so `sh -c "git push"` and `$(git push)`
+// count, as in hooks/bot-access.sh.
+function mayRunHeldAction({ command, mcp_tool }) {
+  return (
+    command.split(COMMAND_SEPARATOR).some((part) => GIT_COMMAND.test(part.replace(SKIPPED_PREFIXES, ""))) ||
+    MERGE_TOOL.test(mcp_tool)
+  )
+}
+
+async function botAccessDenial(fields) {
+  const session = process.env.LICH_SESSION_ID
+  const lockDir = `${process.env.TMPDIR || "/tmp"}/lich-bot-access`
+  const lock = `${lockDir}/${session}`
+  const body = { session_id: session, provider_session_id: "", tool: "", command: "", mcp_tool: "", cwd: "", ...fields }
+  try {
+    const res = await fetch(`http://127.0.0.1:${process.env.LICH_PORT}/bot-access?token=${process.env.LICH_TOKEN}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-lich-plugin": PLUGIN_VERSION },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(BOT_ACCESS_WAIT_MS),
+    })
+    const answer = res.status === 200 ? await res.json() : undefined
+    if (answer?.decision === "allow" || answer?.decision === "deny") {
+      try {
+        if (answer.locked === true) {
+          mkdirSync(lockDir, { recursive: true, mode: 0o700 })
+          writeFileSync(lock, "")
+        } else rmSync(lock, { force: true })
+      } catch {}
+      return answer.decision === "deny" && typeof answer.reason === "string" && answer.reason !== ""
+        ? answer.reason
+        : undefined
+    }
+  } catch {}
+  return existsSync(lock) && mayRunHeldAction(body) ? BOT_ACCESS_UNCHECKED : undefined
+}
+
+function inLich() {
+  return Boolean(process.env.LICH_PORT && process.env.LICH_TOKEN && process.env.LICH_SESSION_ID)
+}
+
+// The call as lich's /bot-access fields, or undefined for a tool lich does not
+// judge. opencode names an MCP tool `<server>_<tool>` and gives no other sign of
+// one (measured on 1.19.4), so every tool with an underscore in its name but
+// `apply_patch` is asked about: an extra ask costs lich an allow, a missed MCP
+// merge tool costs the lock.
+function botAccessFields(input, args, directory) {
+  const tool = input.tool
+  const base = { provider_session_id: text(input.sessionID), tool, cwd: text(directory) || process.cwd() }
+  if (tool === "bash") return text(args?.command).trim() ? { ...base, command: text(args.command) } : undefined
+  if (tool.includes("_") && tool !== "apply_patch") return { ...base, mcp_tool: tool }
+  return undefined
 }
 
 const text = (value) => (typeof value === "string" ? value : "")
@@ -571,7 +643,7 @@ async function lichTools($, helper) {
 // export of a plugin module with a plugin input and reads hook keys off what
 // comes back. helper is the suite's seam for the tool package; opencode passes
 // one argument, so the second is invisible to it.
-export const LichPlugin = async ({ $ } = {}, helper) => {
+export const LichPlugin = async ({ $, directory } = {}, helper) => {
   // A sub-session (the `task` tool) reports its own status and would answer for
   // the card: its `idle` is a sub-agent finishing, not the turn ending. They are
   // known by the parentID their session events carry.
@@ -642,8 +714,9 @@ export const LichPlugin = async ({ $ } = {}, helper) => {
       }
     },
 
-    // The tool line on the card, and lich's say on a `task` call. A
-    // sub-session's `task` is still
+    // The tool line on the card, lich's say on a shell command or an MCP tool
+    // (the bot's git access), and on a `task` call. A sub-session's `task` is
+    // still
     // asked about, as nested, and lich leaves it native. A deny is thrown: that
     // is how opencode refuses a call, and the model reads the message.
     "tool.execute.before": async (input, output) => {
@@ -657,6 +730,9 @@ export const LichPlugin = async ({ $ } = {}, helper) => {
           ...conversation(input.sessionID),
         })
       }
+      const access = botAccessFields(input, output?.args, directory)
+      const denial = access && inLich() && (await botAccessDenial(access))
+      if (denial) throw new Error(denial)
       if (input.tool !== "task") return
       const body = subagentBody(input, output?.args, nested)
       const reason = body && (await vetoReason(body))

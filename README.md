@@ -55,8 +55,9 @@ hooks/report-session-start.sh     # session-start hook
 hooks/report-title.sh             # session-title hook
 hooks/report-touched.sh           # session-touched hook
 hooks/veto-subagent.sh            # subagent-cards hook: lich's veto on a subagent call
-opencode/lich.js                  # opencode client: all four reports, the subagent veto and the seven tools, one module
-omp/lich.js                       # omp client: the reports and the subagent veto, one module
+hooks/bot-access.sh               # bot-access hook: lich's say on a shell or MCP call, for a bot's git switches
+opencode/lich.js                  # opencode client: all four reports, both vetoes and the seven tools, one module
+omp/lich.js                       # omp client: the reports and both vetoes, one module
 docs/                             # client-side docs, one per contract
 skills/theme/                     # theme skill: SKILL.md, template.json, validate.mjs
 skills/extension/                 # extension skill, manual only: SKILL.md, agents/openai.yaml
@@ -133,7 +134,8 @@ Crush has no plugin system either: its hooks live in your own `crush.json`. Clon
   "hooks": {
     "PreToolUse": [
       { "name": "lich session id", "command": "/home/you/src/lich-plugin/hooks/report-session-start.sh crush", "timeout": 5 },
-      { "name": "lich subagent cards", "matcher": "^agent$", "command": "/home/you/src/lich-plugin/hooks/veto-subagent.sh crush", "timeout": 15 }
+      { "name": "lich subagent cards", "matcher": "^agent$", "command": "/home/you/src/lich-plugin/hooks/veto-subagent.sh crush", "timeout": 15 },
+      { "name": "lich bot access", "command": "/home/you/src/lich-plugin/hooks/bot-access.sh crush", "timeout": 10 }
     ],
     "PostToolUse": [
       { "name": "lich git-status refresh", "matcher": "^(edit|multiedit|write|bash)$", "command": "/home/you/src/lich-plugin/hooks/report-touched.sh", "timeout": 5 }

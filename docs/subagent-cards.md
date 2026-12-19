@@ -52,7 +52,8 @@ file descriptor, so neither the task nor the token is ever a process argument.
   lich allows both. The other harnesses send `nested: false` and lich tells a
   child conversation by `provider_session_id`.
 - **Antigravity gets one verdict per call.** Its `PreToolUse` command runs the
-  tool report and then the veto on the same payload, kept in a shell variable,
+  tool report, the bot-access check ([bot-access.md](bot-access.md)), whose
+  deny wins, and then the veto on the same payload, kept in a shell variable,
   and the veto prints the verdict for every tool (`allow` for any that is not
   `invoke_subagent`), with an `allow` fallback if the script is missing. How
   Antigravity merges two entries' verdicts is not measured, so it is not asked
@@ -71,7 +72,7 @@ the files for Antigravity, Kiro CLI and Crush from the release by a list.
 | Kiro CLI    | `preToolUse` | `subagent`                  | `"<plugin>/hooks/veto-subagent.sh" kiro`        | `timeout_ms` 15000     |
 | Kiro CLI    | `preToolUse` | `use_subagent`              | `"<plugin>/hooks/veto-subagent.sh" kiro`        | `timeout_ms` 15000     |
 | Crush       | `PreToolUse` | `^agent$`                   | `"<plugin>/hooks/veto-subagent.sh" crush`       | 15                     |
-| Antigravity | `PreToolUse` | `""` (the plugin's `hooks.json`) | as shipped in `hooks.json`                 | 15                     |
+| Antigravity | `PreToolUse` | `""` (the plugin's `hooks.json`) | as shipped in `hooks.json`                 | 20                     |
 
 The files each needs: `hooks/veto-subagent.sh` and `hooks/conversation-id.sh`
 for all three; Antigravity's `hooks.json` also runs `hooks/report-tool.sh` and

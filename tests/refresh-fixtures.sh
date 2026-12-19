@@ -50,6 +50,15 @@ curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/h
   -o "$here/fixtures/subagent-cards.jsonl"
 echo "refreshed subagent-cards.jsonl at $unreleased (unreleased)"
 
+# bot-access is a contract of its own, on lich's feat/bot-access-and-memory-diff
+# at 4e469bcf and in no release yet, so it is read at that commit. Once a
+# release ships it, move tests/lich-ref to that release and put the file back in
+# the loop above.
+unreleased=4e469bcfc9a14c3102757af4b36e76cfe0ed9144
+curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/hooks/fixtures/bot-access.jsonl" \
+  -o "$here/fixtures/bot-access.jsonl"
+echo "refreshed bot-access.jsonl at $unreleased (unreleased)"
+
 # validate.mjs reads its token sets off this copy, so a token lich adds reaches
 # the validator by moving tests/lich-ref, not by hand.
 curl -fsSL "$raw/themes/template.json" -o "$here/../skills/theme/template.json"
