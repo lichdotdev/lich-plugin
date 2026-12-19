@@ -431,8 +431,36 @@ async function unanswered(harness, payload, how, locked, offlineReason = OFFLINE
   )
 }
 
-const HELD = [PUSH, 'gh pr merge 12 --auto', 'make && GIT_DIR=x sudo glab mr merge 3', "bash -c 'git push --tags'", 'echo $(git tag v1)', '/usr/bin/git status']
-const NOT_HELD = ['make test', 'ls | grep gitignore', 'gitk']
+// The lines lich's reader finds git in (bot-access.md, What counts as each action).
+const HELD = [
+  PUSH,
+  'gh pr merge 12 --auto',
+  'make && GIT_DIR=x sudo glab mr merge 3',
+  "bash -c 'git push --tags'",
+  "bash -lc 'git push'",
+  'echo $(git tag v1)',
+  'echo `git push`',
+  '/usr/bin/git status',
+  'timeout 60 git push',
+  'timeout -s KILL -k 5 60 git push',
+  'nice git push',
+  'nice -n 5 git push',
+  'if true; then git push; fi',
+  'for b in a; do git push origin $b; done',
+  '! git push',
+  '{ git push; }',
+  'sudo -u x git push',
+  'doas git push',
+  'env -i git push',
+  'env -u HOME -C /w git push',
+  'stdbuf -o0 git push',
+  'xargs -I{} git push origin {}',
+  'exec -a name git push',
+  'command git push',
+  'nohup git push',
+  'time git push',
+]
+const NOT_HELD = ['make test', 'ls | grep gitignore', 'gitk', 'echo git push', 'nice make']
 
 for (const harness of HARNESSES) {
   test(`${harness}: lich not answering on a locked session refuses git, gh, glab and MCP merges with the reason the lock holds`, async () => {

@@ -123,13 +123,16 @@ fi
 [ -e "$lock" ] || allow
 
 # lich did not answer and the session was locked: hold what may run a held
-# action. The command is cut at lich's separators and at quotes and
-# parentheses too, so `sh -c "git push"` and `$(git push)` count; an echo whose
-# quoted text starts with git is refused with them, and only while lich is down.
+# action, read as lich reads it (docs/bot-access.md). The command is cut at
+# lich's separators and at quotes and parentheses too, so `bash -lc "git push"`
+# and `$(git push)` count. A part held starts with git, gh or glab after any
+# `VAR=value`, or starts with one of the reserved words or wrappers lich skips
+# and names one of the three anywhere after it, which covers their options and
+# `timeout`'s duration without parsing them. Both overreach (an echo of quoted
+# text starting with git, `sudo -u git ls`), and only while lich is down.
 held=$(printf '%s' "$body" | jq -r '
   ([.command | splits("&&|\\|\\||[;|&\n\"'"'"'()`]")]
-   | map(sub("^\\s*(([A-Za-z_][A-Za-z0-9_]*=\\S*|env|sudo|command|exec|time|nohup|xargs|[!{])\\s+)*"; ""))
-   | any(test("^(\\S*/)?(git|gh|glab)(\\s|$)")))
+   | any(test("^\\s*([A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*((env|sudo|doas|nice|timeout|stdbuf|xargs|command|exec|nohup|time|if|then|else|elif|fi|do|done|while|until|for|case|esac|!|\\{|\\})(\\s.*)?\\s)?(\\S*/)?(git|gh|glab)(\\s|$)")))
   or (.mcp_tool | test("merge_pull_request|merge_merge_request"))' 2>/dev/null)
 [ "$held" = true ] || allow
 # lich writes the reason in the session's prompt language; a lock left by a lich

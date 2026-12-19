@@ -72,17 +72,19 @@ async function vetoReason(body) {
 // off. Resolves to the reason of a refusal, or undefined.
 const BOT_ACCESS_WAIT_MS = 5000
 const COMMAND_SEPARATOR = /&&|\|\||[;|&\n"'()`]/
-const SKIPPED_PREFIXES = /^\s*(([A-Za-z_][A-Za-z0-9_]*=\S*|env|sudo|command|exec|time|nohup|xargs|[!{])\s+)*/
-const GIT_COMMAND = /^(\S*\/)?(git|gh|glab)(\s|$)/
+const HELD_COMMAND =
+  /^\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*((env|sudo|doas|nice|timeout|stdbuf|xargs|command|exec|nohup|time|if|then|else|elif|fi|do|done|while|until|for|case|esac|!|\{|\})(\s.*)?\s)?(\S*\/)?(git|gh|glab)(\s|$)/
 const MERGE_TOOL = /merge_pull_request|merge_merge_request/
 const BOT_ACCESS_UNCHECKED =
   "lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person."
 
-// Cut at quotes and parentheses too, so `sh -c "git push"` and `$(git push)`
-// count, as in hooks/bot-access.sh.
+// Read as lich reads a command line, the way hooks/bot-access.sh explains: cut
+// at quotes and parentheses too, a part held when it starts with git, gh or
+// glab after any `VAR=value`, or starts with a reserved word or wrapper lich
+// skips and names one of them anywhere after it.
 function mayRunHeldAction({ command, mcp_tool }) {
   return (
-    command.split(COMMAND_SEPARATOR).some((part) => GIT_COMMAND.test(part.replace(SKIPPED_PREFIXES, ""))) ||
+    command.split(COMMAND_SEPARATOR).some((part) => HELD_COMMAND.test(part)) ||
     MERGE_TOOL.test(mcp_tool)
   )
 }

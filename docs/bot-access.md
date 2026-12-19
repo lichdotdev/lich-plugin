@@ -47,8 +47,13 @@ the script and `?token=` from the two modules, as in every other report.
   text, in the prompt language), or the plugin's English one when the file is
   empty. Everything else runs, and with
   no file everything does. The command is cut at lich's separators and also at
-  quotes, parentheses and backticks, so `sh -c "git push"` and `$(git push)`
-  are held; an `echo "git ..."` is held with them, only while lich is down.
+  quotes, parentheses and backticks, so `bash -lc "git push"` and
+  `$(git push)` are held. A part is held when it starts with git, gh or glab
+  after any `VAR=value`, or starts with a reserved word or a wrapper lich skips
+  (`if`, `do`, `!`, `{`, `env`, `sudo`, `doas`, `nice`, `timeout`, `stdbuf`,
+  `xargs`, `command`, `exec`, `nohup`, `time`...) and names one of the three
+  anywhere after it, options and `timeout`'s duration included. That overreaches
+  (`echo "git ..."`, `sudo -u git ls`), only while lich is down.
 - **opencode names an MCP tool `<server>_<tool>`** and gives no other sign of
   one, so every tool with an underscore in its name but `apply_patch` is asked
   about (lich's own tools included, which lich allows).
