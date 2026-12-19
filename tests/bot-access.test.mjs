@@ -59,9 +59,9 @@ const COMMANDS = {
 /** A fresh TMPDIR, so each run starts with no lock but the one a test puts there. */
 const freshTmp = () => mkdtempSync(path.join(TMP, 'tmp-'))
 const lockIn = (dir) => path.join(dir, 'lich-bot-access', LICH_SESSION_ID)
-function lock(dir) {
+function lock(dir, offlineReason = '') {
   mkdirSync(path.dirname(lockIn(dir)), { recursive: true })
-  writeFileSync(lockIn(dir), '')
+  writeFileSync(lockIn(dir), offlineReason)
 }
 
 /** Antigravity runs a hook with the plugin root as its working directory. */
@@ -376,13 +376,18 @@ for (const [harness, payload] of NOT_ASKED) {
 
 // ------------------------------------------------------------------ answers --
 
+// What lich hands for when it does not answer, in the session's prompt
+// language, with a newline and a quote to survive.
+const OFFLINE_PT = 'o lich não está respondendo, então o acesso git deste bot não pode ser conferido.\nNão rode "git", gh nem glab; avise a pessoa.'
+
 // Every answer lich's fixture gives, plus a reason in another language with a
 // newline, since lich writes it in the session's prompt language: a deny
 // reaches the model as the harness's own veto with the reason byte for byte, an
-// allow lets the call run, and `locked` leaves the lock file or removes it.
+// allow lets the call run, and `locked` leaves the lock file holding the
+// answer's `offline_reason`, or removes it.
 const ANSWERS = [
   ...new Map(FIXTURES.filter((c) => c.answer).map((c) => [JSON.stringify(c.answer), c.answer])).values(),
-  { decision: 'deny', reason: 'o lich bloqueou isto: a pessoa desligou "push" para este bot.\nNão tente outro caminho.', locked: true },
+  { decision: 'deny', reason: 'o lich bloqueou isto: a pessoa desligou "push" para este bot.\nNão tente outro caminho.', locked: true, offline_reason: OFFLINE_PT },
 ]
 
 for (const harness of HARNESSES) {
@@ -395,6 +400,7 @@ for (const harness of HARNESSES) {
           const got = await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(stub.port), TMPDIR: tmp })
           assert.deepEqual(got, answer.decision === 'deny' ? { veto: answer.reason } : { allow: true }, JSON.stringify(answer))
           assert.equal(existsSync(lockIn(tmp)), answer.locked === true, `lock after ${JSON.stringify(answer)}`)
+          if (answer.locked) assert.equal(readFileSync(lockIn(tmp), 'utf8'), answer.offline_reason, 'the lock holds the offline reason')
         }, answering(answer))
       }
     }
@@ -410,9 +416,9 @@ const UNANSWERED = [
 ]
 
 /** Runs `payload` against a lich that does not answer, the lock as given. */
-async function unanswered(harness, payload, how, locked) {
+async function unanswered(harness, payload, how, locked, offlineReason = OFFLINE_PT) {
   const tmp = freshTmp()
-  if (locked) lock(tmp)
+  if (locked) lock(tmp, offlineReason)
   if (how === null) {
     const stub = await startStub()
     const env = { ...lichEnv(stub.port), TMPDIR: tmp }
@@ -429,18 +435,23 @@ const HELD = [PUSH, 'gh pr merge 12 --auto', 'make && GIT_DIR=x sudo glab mr mer
 const NOT_HELD = ['make test', 'ls | grep gitignore', 'gitk']
 
 for (const harness of HARNESSES) {
-  test(`${harness}: lich not answering on a locked session refuses git, gh, glab and MCP merges with the plugin's reason`, async () => {
+  test(`${harness}: lich not answering on a locked session refuses git, gh, glab and MCP merges with the reason the lock holds`, async () => {
     for (const [what, how] of UNANSWERED) {
       for (const command of HELD) {
-        const got = await unanswered(harness, running(harness, command), how, true)
-        assert.ok(got.veto, `${what}: ${command} ran`)
-        assert.match(got.veto, /^lich is not answering, so this bot's git access cannot be checked/)
+        assert.deepEqual(await unanswered(harness, running(harness, command), how, true), { veto: OFFLINE_PT }, `${what}: ${command}`)
       }
       for (const command of NOT_HELD) {
         assert.deepEqual(await unanswered(harness, running(harness, command), how, true), { allow: true }, `${what}: ${command}`)
       }
       assert.ok((await unanswered(harness, mcpCallOf(harness).payload, how, true)).veto, `${what}: the MCP merge ran`)
     }
+  })
+
+  // A lock left by a lich that sent no offline_reason is empty.
+  test(`${harness}: an empty lock refuses with the plugin's own English reason`, async () => {
+    const got = await unanswered(harness, shellCallOf(harness).payload, null, true, '')
+    assert.ok(got.veto, 'the push ran')
+    assert.match(got.veto, /^lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off\./)
   })
 
   test(`${harness}: lich not answering on a session never locked lets everything run`, async () => {

@@ -9,9 +9,9 @@
 #
 # Blocks like the subagent veto, 5 seconds at most. Unlike it, a lich that does
 # not answer is not always an allow: while the last answer said the session is
-# locked, a git, gh or glab command and an MCP merge tool are refused with this
-# script's own reason, since letting them through would be the bot getting back
-# what the person switched off.
+# locked, a git, gh or glab command and an MCP merge tool are refused with the
+# `offline_reason` that answer carried, since letting them through would be the
+# bot getting back what the person switched off.
 
 harness=$1
 
@@ -110,7 +110,8 @@ fi
 
 if [ -n "$decision" ]; then
   if [ "$(printf '%s' "$decision" | jq -r '.locked == true')" = true ]; then
-    mkdir -p -m 700 "${lock%/*}" 2>/dev/null && : >"$lock"
+    mkdir -p -m 700 "${lock%/*}" 2>/dev/null &&
+      printf '%s' "$decision" | jq -j '.offline_reason | strings' >"$lock"
   else
     rm -f "$lock"
   fi
@@ -131,4 +132,7 @@ held=$(printf '%s' "$body" | jq -r '
    | any(test("^(\\S*/)?(git|gh|glab)(\\s|$)")))
   or (.mcp_tool | test("merge_pull_request|merge_merge_request"))' 2>/dev/null)
 [ "$held" = true ] || allow
-deny "lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person."
+# lich writes the reason in the session's prompt language; a lock left by a lich
+# that sent none is empty, and this English stands in.
+reason=$(cat "$lock" 2>/dev/null)
+deny "${reason:-lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person.}"

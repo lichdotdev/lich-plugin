@@ -51,10 +51,10 @@ curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/h
 echo "refreshed subagent-cards.jsonl at $unreleased (unreleased)"
 
 # bot-access is a contract of its own, on lich's feat/bot-access-and-memory-diff
-# at 4e469bcf and in no release yet, so it is read at that commit. Once a
+# at 08a69977 (lich#1388) and in no release yet, so it is read at that commit. Once a
 # release ships it, move tests/lich-ref to that release and put the file back in
 # the loop above.
-unreleased=4e469bcfc9a14c3102757af4b36e76cfe0ed9144
+unreleased=08a69977b4c1f56421ee20c7a3ea6e51d34fc7aa
 curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/hooks/fixtures/bot-access.jsonl" \
   -o "$here/fixtures/bot-access.jsonl"
 echo "refreshed bot-access.jsonl at $unreleased (unreleased)"

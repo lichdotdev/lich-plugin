@@ -37,12 +37,15 @@ the script and `?token=` from the two modules, as in every other report.
   the whole chain).
 - **The reason is lich's**, passed on byte for byte.
 - **`locked` is kept on disk.** After every answer the file
-  `${TMPDIR:-/tmp}/lich-bot-access/<LICH_SESSION_ID>` exists when the answer
-  said `locked: true` and is removed when it said `false`.
+  `${TMPDIR:-/tmp}/lich-bot-access/<LICH_SESSION_ID>` exists, holding the
+  answer's `offline_reason`, when the answer said `locked: true`, and is
+  removed when it said `false`.
 - **When lich does not answer** (no listener, a timeout, a status but 200, a
   body that is not a decision) and that file exists, the hook refuses a git,
   `gh` or `glab` command and an MCP tool whose name holds `merge_pull_request`
-  or `merge_merge_request`, with its own reason. Everything else runs, and with
+  or `merge_merge_request`, with the `offline_reason` the file holds (lich's
+  text, in the prompt language), or the plugin's English one when the file is
+  empty. Everything else runs, and with
   no file everything does. The command is cut at lich's separators and also at
   quotes, parentheses and backticks, so `sh -c "git push"` and `$(git push)`
   are held; an `echo "git ..."` is held with them, only while lich is down.
@@ -76,6 +79,4 @@ checked too: both a `Shell` and an `MCP:` call were refused with the reason
 shown. `cursor-agent -p` runs no tool hook.
 
 Not measured: Kiro over ACP (lich's chat), opencode 2 (left out, as for the
-subagent veto), and `win-veto.cmd` on a Windows machine. The reason this
-script writes when lich does not answer is English: nothing the plugin reads
-names the session's prompt language.
+subagent veto), and `win-veto.cmd` on a Windows machine.

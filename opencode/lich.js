@@ -9,7 +9,7 @@
 // command or an MCP tool waiting on the bot's git access (botAccessDenial), and
 // a write waiting on lich's edit note (touchedNote), all below.
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 
 // Fire and forget. No report is awaited but three: opencode awaits its hooks, so a
 // slow or dead listener would sit in front of the agent's next step. The
@@ -65,10 +65,11 @@ async function vetoReason(body) {
 // lich's say on a shell command or an MCP tool, for a session working for a bot
 // whose git access the person switched off in part (docs/bot-access.md). The
 // call waits for it, 5 seconds at most. Each answer's `locked` is kept in a
-// file the scripts share, and when lich does not answer while that file
-// exists, a git, gh or glab command or an MCP merge tool is refused with this
-// module's own reason: letting it through would hand the bot back what the
-// person switched off. Resolves to the reason of a refusal, or undefined.
+// file the scripts share, holding the answer's `offline_reason`, and when lich
+// does not answer while that file exists, a git, gh or glab command or an MCP
+// merge tool is refused with that reason (BOT_ACCESS_UNCHECKED when the file is
+// empty): letting it through would hand the bot back what the person switched
+// off. Resolves to the reason of a refusal, or undefined.
 const BOT_ACCESS_WAIT_MS = 5000
 const COMMAND_SEPARATOR = /&&|\|\||[;|&\n"'()`]/
 const SKIPPED_PREFIXES = /^\s*(([A-Za-z_][A-Za-z0-9_]*=\S*|env|sudo|command|exec|time|nohup|xargs|[!{])\s+)*/
@@ -103,7 +104,7 @@ async function botAccessDenial(fields) {
       try {
         if (answer.locked === true) {
           mkdirSync(lockDir, { recursive: true, mode: 0o700 })
-          writeFileSync(lock, "")
+          writeFileSync(lock, typeof answer.offline_reason === "string" ? answer.offline_reason : "")
         } else rmSync(lock, { force: true })
       } catch {}
       return answer.decision === "deny" && typeof answer.reason === "string" && answer.reason !== ""
@@ -111,7 +112,12 @@ async function botAccessDenial(fields) {
         : undefined
     }
   } catch {}
-  return existsSync(lock) && mayRunHeldAction(body) ? BOT_ACCESS_UNCHECKED : undefined
+  if (!existsSync(lock) || !mayRunHeldAction(body)) return undefined
+  try {
+    return readFileSync(lock, "utf8") || BOT_ACCESS_UNCHECKED
+  } catch {
+    return BOT_ACCESS_UNCHECKED
+  }
 }
 
 function inLich() {
