@@ -40,7 +40,7 @@
         ]
       },
       {
-        "matcher": "Bash|Shell|mcp__.*|MCP:.*",
+        "matcher": "^(Bash|Monitor|PowerShell|Shell|mcp__.*|MCP:.*)$",
         "hooks": [
           {
             "type": "command",

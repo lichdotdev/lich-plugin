@@ -9,7 +9,9 @@
 // command or an MCP tool waiting on the bot's git access (botAccessDenial), and
 // a write waiting on lich's edit note (touchedNote), all below.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // Fire and forget. No report is awaited but three: opencode awaits its hooks, so a
 // slow or dead listener would sit in front of the agent's next step. The
@@ -71,28 +73,147 @@ async function vetoReason(body) {
 // empty): letting it through would hand the bot back what the person switched
 // off. Resolves to the reason of a refusal, or undefined.
 const BOT_ACCESS_WAIT_MS = 5000
-const COMMAND_SEPARATOR = /&&|\|\||[;|&\n"'()`]/
-const HELD_COMMAND =
-  /^\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*((env|sudo|doas|nice|timeout|stdbuf|xargs|command|exec|nohup|time|if|then|else|elif|fi|do|done|while|until|for|case|esac|!|\{|\})(\s.*)?\s)?(\S*\/)?(git|gh|glab)(\s|$)/
 const MERGE_TOOL = /merge_pull_request|merge_merge_request/
 const BOT_ACCESS_UNCHECKED =
   "lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person."
+const BOT_ACCESS_DENIED =
+  "lich blocked this: the person turned off part of this bot's git access. Do not try another way to do it; say what you would have run and leave it to the person."
 
-// Read as lich reads a command line, the way hooks/bot-access.sh explains: cut
-// at quotes and parentheses too, a part held when it starts with git, gh or
-// glab after any `VAR=value`, or starts with a reserved word or wrapper lich
-// skips and names one of them anywhere after it.
-function mayRunHeldAction({ command, mcp_tool }) {
-  return (
-    command.split(COMMAND_SEPARATOR).some((part) => HELD_COMMAND.test(part)) ||
-    MERGE_TOOL.test(mcp_tool)
-  )
+// A command line read word by word as lich reads it, and as hooks/bot-access.sh
+// does: internal/bots/gitpush.go (splitCommands, readChar) and gitcmd.go
+// (commandWords, commandActions) in lich. A change there lands in all three.
+const SHELL_TOKEN =
+  /&&|\|\||[;|&\n]|\$\(|`|[ \t()]+|\\[\s\S]|'[^']*'?|"[^"]*"?|[^ \t()&|;\n$`\\'"]+|[\s\S]/g
+const SHELL_SEPARATOR = /^(&&|\|\||[;|&\n]|\$\(|`)$/
+const RESERVED_WORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "!", "{", "}", "time"])
+// Each wrapper with the options that take the next word.
+const WRAPPERS = new Map([
+  ["env", ["-u", "--unset", "-C", "--chdir"]],
+  ["sudo", ["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"]],
+  ["doas", ["-u", "-C"]],
+  ["nice", ["-n", "--adjustment"]],
+  ["timeout", ["-s", "--signal", "-k", "--kill-after"]],
+  ["stdbuf", ["-i", "-o", "-e"]],
+  ["xargs", ["-I", "-n", "-P", "-d", "-L", "-s", "-a", "-E"]],
+  ["exec", ["-a"]],
+  ["command", []],
+  ["nohup", []],
+])
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh"])
+const HELD_COMMANDS = new Set(["git", "gh", "glab"])
+
+function shellCommands(line) {
+  const out = []
+  let words = []
+  let word = ""
+  let inWord = false
+  const flushWord = () => {
+    if (inWord) words.push(word)
+    word = ""
+    inWord = false
+  }
+  for (const [token] of line.matchAll(SHELL_TOKEN)) {
+    if (SHELL_SEPARATOR.test(token)) {
+      flushWord()
+      if (words.length > 0) out.push(words)
+      words = []
+    } else if (/^[ \t()]+$/.test(token)) flushWord()
+    else {
+      if (token.length === 2 && token[0] === "\\") word += token[1]
+      else if (token[0] === "'" || token[0] === '"') {
+        const inner = token.slice(1)
+        word += inner.length > 0 && inner.endsWith(token[0]) ? inner.slice(0, -1) : inner
+      } else word += token
+      inWord = true
+    }
+  }
+  flushWord()
+  if (words.length > 0) out.push(words)
+  return out
+}
+
+function commandWords(words) {
+  while (words.length > 0) {
+    const w = words[0]
+    if ((!w.startsWith("-") && w.includes("=")) || RESERVED_WORDS.has(w)) words = words.slice(1)
+    else if (WRAPPERS.has(w)) {
+      let args = words.slice(1)
+      while (args.length > 0 && args[0].startsWith("-")) {
+        if (args[0] === "--") {
+          args = args.slice(1)
+          break
+        }
+        args = args.slice(WRAPPERS.get(w).includes(args[0]) && args.length > 1 ? 2 : 1)
+      }
+      words = w === "timeout" && args.length > 0 ? args.slice(1) : args
+    } else return words
+  }
+  return words
+}
+
+function holdsGit(line) {
+  return shellCommands(line).some((all) => {
+    const words = commandWords(all)
+    if (words.length === 0) return false
+    const name = words[0].toLowerCase().split("/").pop().replace(/\.exe$/, "")
+    if (HELD_COMMANDS.has(name)) return true
+    if (!SHELLS.has(name)) return false
+    const args = words.slice(1)
+    const flag = args.findIndex((a) => a.startsWith("-") && !a.startsWith("--") && a.includes("c"))
+    return flag >= 0 && flag + 1 < args.length && holdsGit(args[flag + 1])
+  })
+}
+
+// The lock lives in a directory only this user can write (docs/bot-access.md,
+// Client rules): one anybody else could plant or rewrite would let them lift the
+// hold or forge its reason. A directory that is not the user's own is no lock.
+function botAccessLockDir() {
+  if (process.platform === "win32") return join(tmpdir(), "lich-bot-access")
+  if (process.env.XDG_RUNTIME_DIR) return join(process.env.XDG_RUNTIME_DIR, "lich-bot-access")
+  return join(process.env.TMPDIR || "/tmp", `lich-bot-access-${process.getuid()}`)
+}
+
+function ownDir(dir) {
+  try {
+    const st = lstatSync(dir)
+    if (!st.isDirectory()) return false
+    return process.platform === "win32" || (st.uid === process.getuid() && (st.mode & 0o022) === 0)
+  } catch {
+    return false
+  }
+}
+
+// Written to a new file, opened exclusively, and renamed over the lock, so a
+// symlink planted at the lock's path is replaced rather than written through.
+function keepLock(dir, session, answer) {
+  try {
+    if (answer.locked !== true) {
+      if (ownDir(dir)) rmSync(join(dir, session), { force: true })
+      return
+    }
+    try {
+      mkdirSync(dir, { mode: 0o700 })
+    } catch {}
+    if (!ownDir(dir)) return
+    const fresh = join(dir, `.${session}.${process.pid}.${Date.now()}`)
+    writeFileSync(fresh, typeof answer.offline_reason === "string" ? answer.offline_reason : "", { flag: "wx", mode: 0o600 })
+    renameSync(fresh, join(dir, session))
+  } catch {}
+}
+
+/** The reason the lock holds, "" for an empty one, or undefined for no lock. */
+function lockedReason(dir, session) {
+  try {
+    if (!ownDir(dir) || !lstatSync(join(dir, session)).isFile()) return undefined
+    return readFileSync(join(dir, session), "utf8")
+  } catch {
+    return undefined
+  }
 }
 
 async function botAccessDenial(fields) {
   const session = process.env.LICH_SESSION_ID
-  const lockDir = `${process.env.TMPDIR || "/tmp"}/lich-bot-access`
-  const lock = `${lockDir}/${session}`
+  const dir = botAccessLockDir()
   const body = { session_id: session, provider_session_id: "", tool: "", command: "", mcp_tool: "", cwd: "", ...fields }
   try {
     const res = await fetch(`http://127.0.0.1:${process.env.LICH_PORT}/bot-access?token=${process.env.LICH_TOKEN}`, {
@@ -103,24 +224,19 @@ async function botAccessDenial(fields) {
     })
     const answer = res.status === 200 ? await res.json() : undefined
     if (answer?.decision === "allow" || answer?.decision === "deny") {
-      try {
-        if (answer.locked === true) {
-          mkdirSync(lockDir, { recursive: true, mode: 0o700 })
-          writeFileSync(lock, typeof answer.offline_reason === "string" ? answer.offline_reason : "")
-        } else rmSync(lock, { force: true })
-      } catch {}
-      return answer.decision === "deny" && typeof answer.reason === "string" && answer.reason !== ""
-        ? answer.reason
-        : undefined
+      keepLock(dir, session, answer)
+      if (answer.decision === "allow") return undefined
+      // A deny is a refusal even with no reason to give.
+      return [answer.reason, answer.offline_reason].find((r) => typeof r === "string" && r !== "") ?? BOT_ACCESS_DENIED
     }
   } catch {}
-  if (!existsSync(lock) || !mayRunHeldAction(body)) return undefined
-  try {
-    return readFileSync(lock, "utf8") || BOT_ACCESS_UNCHECKED
-  } catch {
-    return BOT_ACCESS_UNCHECKED
-  }
+  const held = holdsGit(body.command) || MERGE_TOOL.test(body.mcp_tool)
+  if (!held) return undefined
+  const reason = lockedReason(dir, session)
+  return reason === undefined ? undefined : reason || BOT_ACCESS_UNCHECKED
 }
+
+const text = (value) => (typeof value === "string" ? value : "")
 
 function inLich() {
   return Boolean(process.env.LICH_PORT && process.env.LICH_TOKEN && process.env.LICH_SESSION_ID)
@@ -138,8 +254,6 @@ function botAccessFields(input, args, directory) {
   if (tool.includes("_") && tool !== "apply_patch") return { ...base, mcp_tool: tool }
   return undefined
 }
-
-const text = (value) => (typeof value === "string" ? value : "")
 
 // The files a write touched go to lich, which answers with a note when another
 // session wrote one of them minutes ago (docs/session-touched.md). The note is

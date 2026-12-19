@@ -48,7 +48,7 @@ body=$(printf '%s' "$payload" | jq -c --arg harness "$harness" --arg sid "$LICH_
   | (.toolCall.args // {}) as $args
   | (.tool_name // .toolCall.name // "" | s) as $tool
   | if $harness == "claude" then
-      if $tool == "Bash" or $tool == "Shell" then {command: ($in.command | s)}
+      if $tool | IN("Bash", "Monitor", "PowerShell", "Shell") then {command: ($in.command | s)}
       elif ($tool | startswith("mcp__")) or ($tool | startswith("MCP:")) then {mcp_tool: $tool}
       else empty end
     elif $harness == "codex" then
@@ -103,37 +103,124 @@ header = "Authorization: Bearer ${LICH_TOKEN}"
 EOF
 )
 
-lock="${TMPDIR:-/tmp}/lich-bot-access/${LICH_SESSION_ID}"
+# The lock lives in a directory only this user can write (docs/bot-access.md,
+# Client rules): one anybody else could plant or rewrite would let them lift
+# the hold or forge its reason. A directory that is not the user's own is no
+# lock at all, neither read nor written.
+case $(uname -s 2>/dev/null) in
+  MINGW* | MSYS* | CYGWIN*)
+    windows=true
+    lock_dir="${TMPDIR:-${TMP:-/tmp}}/lich-bot-access"
+    ;;
+  *)
+    windows=false
+    if [ -n "$XDG_RUNTIME_DIR" ]; then
+      lock_dir="$XDG_RUNTIME_DIR/lich-bot-access"
+    else
+      lock_dir="${TMPDIR:-/tmp}/lich-bot-access-$(id -u)"
+    fi
+    ;;
+esac
+lock="$lock_dir/$LICH_SESSION_ID"
+
+# A real directory, owned by this user, that neither group nor others can
+# write. Git Bash reports no meaningful owner or mode, and the folder it is in
+# is the user's own temporary folder already.
+own_dir() {
+  [ -d "$lock_dir" ] && [ ! -L "$lock_dir" ] || return 1
+  [ "$windows" = true ] && return 0
+  set -- $(ls -ldn "$lock_dir" 2>/dev/null)
+  [ "$3" = "$(id -u)" ] || return 1
+  case $1 in ?????w* | ????????w*) return 1 ;; esac
+}
+
+# Written to a new file and renamed over the lock, so a symlink planted at the
+# lock's path is replaced rather than written through.
+write_lock() {
+  mkdir -m 700 "$lock_dir" 2>/dev/null
+  own_dir || return 0
+  tmp=$(mktemp "$lock_dir/.$LICH_SESSION_ID.XXXXXX" 2>/dev/null) || return 0
+  { printf '%s' "$1" >"$tmp" && mv -f "$tmp" "$lock"; } 2>/dev/null || rm -f "$tmp"
+}
+
 if [ "$(printf '%s' "$answer" | tail -n 1)" = 200 ]; then
   decision=$(printf '%s' "$answer" | sed '$d' | jq -c 'select(.decision == "allow" or .decision == "deny")' 2>/dev/null)
 fi
 
 if [ -n "$decision" ]; then
   if [ "$(printf '%s' "$decision" | jq -r '.locked == true')" = true ]; then
-    mkdir -p -m 700 "${lock%/*}" 2>/dev/null &&
-      printf '%s' "$decision" | jq -j '.offline_reason | strings' >"$lock"
-  else
+    write_lock "$(printf '%s' "$decision" | jq -j '.offline_reason | strings')"
+  elif own_dir; then
     rm -f "$lock"
   fi
-  reason=$(printf '%s' "$decision" | jq -j 'select(.decision == "deny") | .reason | strings')
-  [ -n "$reason" ] && deny "$reason"
-  allow
+  [ "$(printf '%s' "$decision" | jq -r '.decision')" = deny ] || allow
+  # A deny is a refusal even with no reason to give.
+  reason=$(printf '%s' "$decision" | jq -j '[.reason, .offline_reason] | map(strings | select(. != "")) | first // empty')
+  deny "${reason:-lich blocked this: the person turned off part of this bot's git access. Do not try another way to do it; say what you would have run and leave it to the person.}"
 fi
 
-[ -e "$lock" ] || allow
+own_dir && [ -f "$lock" ] && [ ! -L "$lock" ] || allow
 
 # lich did not answer and the session was locked: hold what may run a held
-# action, read as lich reads it (docs/bot-access.md). The command is cut at
-# lich's separators and at quotes and parentheses too, so `bash -lc "git push"`
-# and `$(git push)` count. A part held starts with git, gh or glab after any
-# `VAR=value`, or starts with one of the reserved words or wrappers lich skips
-# and names one of the three anywhere after it, which covers their options and
-# `timeout`'s duration without parsing them. Both overreach (an echo of quoted
-# text starting with git, `sudo -u git ls`), and only while lich is down.
-held=$(printf '%s' "$body" | jq -r '
-  ([.command | splits("&&|\\|\\||[;|&\n\"'"'"'()`]")]
-   | any(test("^\\s*([A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*((env|sudo|doas|nice|timeout|stdbuf|xargs|command|exec|nohup|time|if|then|else|elif|fi|do|done|while|until|for|case|esac|!|\\{|\\})(\\s.*)?\\s)?(\\S*/)?(git|gh|glab)(\\s|$)")))
-  or (.mcp_tool | test("merge_pull_request|merge_merge_request"))' 2>/dev/null)
+# action, the command read word by word as lich reads it. `commands` and
+# `holds_git` follow lich's internal/bots/gitpush.go (splitCommands, readChar)
+# and gitcmd.go (commandWords, commandActions); a change there lands here.
+# Prints true for a call that may run a held action. The program comes in on fd
+# 3, stdin being the body.
+holds() {
+  jq -r -f /dev/fd/3 2>/dev/null 3<<'JQ'
+# The commands of a shell line, each a list of words, read as lich's
+# splitCommands and readChar read them (internal/bots/gitpush.go).
+def commands:
+  def flushword: if .in then .words += [.word] else . end | .word = "" | .in = false;
+  def flushcmd: flushword | if (.words | length) > 0 then .out += [.words] else . end | .words = [];
+  reduce scan("&&|\\|\\||[;|&\n]|\\$\\(|`|[ \t()]+|\\\\[\\s\\S]|'[^']*'?|\"[^\"]*\"?|[^ \t()&|;\n$`\\\\'\"]+|[\\s\\S]") as $t
+    ({word: "", in: false, words: [], out: []};
+     if $t | test("^(&&|\\|\\||[;|&\n]|\\$\\(|`)$") then flushcmd
+     elif $t | test("^[ \t()]+$") then flushword
+     elif ($t | length) == 2 and ($t | startswith("\\")) then .word += $t[1:] | .in = true
+     elif $t | test("^['\"]") then .word += ($t[1:] | if endswith($t[0:1]) and length > 0 then .[:-1] else . end) | .in = true
+     else .word += $t | .in = true end)
+  | flushcmd | .out;
+
+# Whether a line runs git, gh or glab, past what lich skips before a command
+# (internal/bots/gitcmd.go, commandWords and commandActions).
+def holds_git:
+  def wrappers: {env: ["-u", "--unset", "-C", "--chdir"],
+    sudo: ["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"], doas: ["-u", "-C"],
+    nice: ["-n", "--adjustment"], timeout: ["-s", "--signal", "-k", "--kill-after"],
+    stdbuf: ["-i", "-o", "-e"], xargs: ["-I", "-n", "-P", "-d", "-L", "-s", "-a", "-E"],
+    exec: ["-a"], command: [], nohup: []};
+  def reserved: ["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "!", "{", "}", "time"];
+  def wrapper_args($name; $opts):
+    {a: ., done: false}
+    | until(.done or (.a | length) == 0 or (.a[0] | startswith("-") | not);
+        if .a[0] == "--" then .a |= .[1:] | .done = true
+        elif (.a[0] | IN($opts[])) and (.a | length) > 1 then .a |= .[2:]
+        else .a |= .[1:] end)
+    | .a | if $name == "timeout" and length > 0 then .[1:] else . end;
+  def command_words:
+    if length == 0 then .
+    else .[0] as $w
+      | if ($w | startswith("-") | not) and ($w | contains("=")) or ($w | IN(reserved[])) then .[1:] | command_words
+        elif wrappers | has($w) then .[1:] | wrapper_args($w; wrappers[$w]) | command_words
+        else . end
+    end;
+  any(commands[];
+    command_words
+    | length > 0 and (
+        (.[0] | ascii_downcase | split("/") | last | sub("\\.exe$"; "")) as $name
+        | if $name == "git" or $name == "gh" or $name == "glab" then true
+          elif $name | IN("sh", "bash", "zsh", "dash", "fish", "ksh") then
+            .[1:] as $args
+            | (first($args | to_entries[] | select(.value | startswith("-") and (startswith("--") | not) and contains("c")) | .key) // null) as $k
+            | $k != null and $k + 1 < ($args | length) and ($args[$k + 1] | holds_git)
+          else false end));
+
+(.command | holds_git) or (.mcp_tool | test("merge_pull_request|merge_merge_request"))
+JQ
+}
+held=$(printf '%s' "$body" | holds)
 [ "$held" = true ] || allow
 # lich writes the reason in the session's prompt language; a lock left by a lich
 # that sent none is empty, and this English stands in.

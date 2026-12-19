@@ -22,7 +22,10 @@ The bot-access check below is the 0.25 contract: the release that ships it is
   Claude Code (and Cursor CLI's terminal through it), Codex, Antigravity,
   opencode 1 and oh-my-pi; lich registers it for Kiro CLI and Crush. While the
   session is locked and lich does not answer, the hook refuses git, `gh` and
-  `glab` commands and MCP merge tools on its own.
+  `glab` commands, read word by word as lich reads them, and MCP merge tools,
+  with the reason lich left for that case. On Claude Code it covers `Bash`,
+  `Monitor`, `PowerShell` and MCP tools; the lock lives in a directory only the
+  user can write.
 
 - **lich shows a Claude Code session's context percent against the window Claude
   Code itself measured.** From Claude Code 2.1.345 the tool and turn-end reports

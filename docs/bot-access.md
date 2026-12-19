@@ -15,7 +15,7 @@ for a bot is lich's call.
 
 | Harness     | Client                       | Event                                         | Shell tool → `command`             | MCP tool → `mcp_tool`               | Veto                                           |
 |-------------|------------------------------|-----------------------------------------------|------------------------------------|-------------------------------------|------------------------------------------------|
-| Claude Code | `bot-access.sh claude`       | `PreToolUse` matcher `Bash\|Shell\|mcp__.*\|MCP:.*` | `Bash`: `tool_input.command`  | `mcp__<server>__<tool>`             | `hookSpecificOutput.permissionDecision: "deny"` |
+| Claude Code | `bot-access.sh claude`       | `PreToolUse` matcher `^(Bash\|Monitor\|PowerShell\|Shell\|mcp__.*\|MCP:.*)$` | `Bash`, `Monitor`, `PowerShell` (Windows): `tool_input.command`; a `Monitor` with none (a WebSocket) is allowed | `mcp__<server>__<tool>`             | `hookSpecificOutput.permissionDecision: "deny"` |
 | Cursor CLI  | the Claude Code install's    | the same, in the terminal                     | `Shell`: `tool_input.command`      | `MCP:<tool>`                        | the same                                       |
 | Codex       | `bot-access.sh codex`        | `PreToolUse` matcher `Bash\|mcp__.*`           | `Bash`: `tool_input.command`       | `mcp__<server>__<tool>`             | the same                                       |
 | Antigravity | `bot-access.sh antigravity`  | `PreToolUse`, chained with the tool report and the subagent veto | `run_command`: `toolCall.args.CommandLine` | `call_mcp_tool`: `toolCall.args.ToolName` | `{"decision":"deny","reason":R}`, `allow` otherwise |
@@ -36,24 +36,32 @@ the script and `?token=` from the two modules, as in every other report.
 - **It blocks, 5 seconds at most.** Registrations give it 10 (Antigravity 20,
   the whole chain).
 - **The reason is lich's**, passed on byte for byte.
-- **`locked` is kept on disk.** After every answer the file
-  `${TMPDIR:-/tmp}/lich-bot-access/<LICH_SESSION_ID>` exists, holding the
-  answer's `offline_reason`, when the answer said `locked: true`, and is
-  removed when it said `false`.
+- **A deny is a refusal** even with an empty or missing `reason`: the hook
+  then gives the answer's `offline_reason`, or text of its own.
+- **`locked` is kept on disk**, in a directory only the user can write:
+  `$XDG_RUNTIME_DIR/lich-bot-access/` when set, else
+  `${TMPDIR:-/tmp}/lich-bot-access-<uid>/`, and on Windows `lich-bot-access`
+  under the user's temporary folder, created `0700`. A directory that is a
+  symlink, another user's, or writable by group or others is no lock: neither
+  read nor written. After every answer the file `<LICH_SESSION_ID>` there
+  exists, holding the answer's `offline_reason`, when the answer said
+  `locked: true`, and is removed when it said `false`. It is written to a new
+  file, opened exclusively, and renamed over the old one, so a symlink at its
+  path is replaced, never written through; one found there is not read.
 - **When lich does not answer** (no listener, a timeout, a status but 200, a
   body that is not a decision) and that file exists, the hook refuses a git,
   `gh` or `glab` command and an MCP tool whose name holds `merge_pull_request`
   or `merge_merge_request`, with the `offline_reason` the file holds (lich's
   text, in the prompt language), or the plugin's English one when the file is
-  empty. Everything else runs, and with
-  no file everything does. The command is cut at lich's separators and also at
-  quotes, parentheses and backticks, so `bash -lc "git push"` and
-  `$(git push)` are held. A part is held when it starts with git, gh or glab
-  after any `VAR=value`, or starts with a reserved word or a wrapper lich skips
-  (`if`, `do`, `!`, `{`, `env`, `sudo`, `doas`, `nice`, `timeout`, `stdbuf`,
-  `xargs`, `command`, `exec`, `nohup`, `time`...) and names one of the three
-  anywhere after it, options and `timeout`'s duration included. That overreaches
-  (`echo "git ..."`, `sudo -u git ls`), only while lich is down.
+  empty. Everything else runs, and with no file everything does. The command
+  is read word by word as lich reads it (`internal/bots/gitpush.go`
+  `splitCommands`/`readChar` and `gitcmd.go` `commandWords`/`commandActions`
+  there), ported to jq in the script and to JavaScript in both modules:
+  quotes and backslashes join a word (`g""it`, `\git`), lich's separators
+  (`&&`, `||`, `;`, `|`, `&`, new line, `$(`, backtick), `VAR=value`, reserved
+  words, the wrappers with their options and `timeout`'s duration, a shell's
+  `-c` line (`bash -lc`) read as a line of its own, and the command's base name
+  lowercased without `.exe`. A change to lich's reader lands in all three.
 - **opencode names an MCP tool `<server>_<tool>`** and gives no other sign of
   one, so every tool with an underscore in its name but `apply_patch` is asked
   about (lich's own tools included, which lich allows).
@@ -81,7 +89,11 @@ payload: Antigravity CLI 1.6.1, Codex 0.170.0 (`codex exec`), opencode 1.19.4
 `--no-interactive`), Crush v0.100.0 (`crush run`) and Cursor CLI 2026.11.19
 (the TUI). On Cursor the plugin's matcher and Claude Code's deny JSON were
 checked too: both a `Shell` and an `MCP:` call were refused with the reason
-shown. `cursor-agent -p` runs no tool hook.
+shown. `cursor-agent -p` runs no tool hook. The anchored matcher was checked
+the same way on Claude Code 2.1.353 (`claude -p`): `Bash`, `Monitor`, whose
+payload carries `tool_input.command`, and `mcp__github__merge_pull_request`
+were all refused, and on Cursor CLI its `Shell` and `MCP:` calls.
 
 Not measured: Kiro over ACP (lich's chat), opencode 2 (left out, as for the
-subagent veto), and `win-veto.cmd` on a Windows machine.
+subagent veto), Claude Code's `PowerShell` (served on Windows only), and
+`win-veto.cmd` and the lock directory on a Windows machine.

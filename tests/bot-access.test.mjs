@@ -14,7 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -27,7 +27,10 @@ const FIXTURES = CASES[ENDPOINT]
 
 // ----------------------------------------------------------------- clients --
 
-const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LICH_') && k !== 'TMPDIR'))
+// The lock's directory comes from TMPDIR, or XDG_RUNTIME_DIR when set: each
+// test names the one it means.
+const LOCK_ENV = new Set(['TMPDIR', 'XDG_RUNTIME_DIR'])
+const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LICH_') && !LOCK_ENV.has(k)))
 const TMP = mkdtempSync(path.join(tmpdir(), 'lich-plugin-bot-access-'))
 const SPACED_ROOT = path.join(TMP, 'Application Support')
 symlinkSync(ROOT, SPACED_ROOT)
@@ -58,9 +61,9 @@ const COMMANDS = {
 
 /** A fresh TMPDIR, so each run starts with no lock but the one a test puts there. */
 const freshTmp = () => mkdtempSync(path.join(TMP, 'tmp-'))
-const lockIn = (dir) => path.join(dir, 'lich-bot-access', LICH_SESSION_ID)
+const lockIn = (dir) => path.join(dir, `lich-bot-access-${process.getuid()}`, LICH_SESSION_ID)
 function lock(dir, offlineReason = '') {
-  mkdirSync(path.dirname(lockIn(dir)), { recursive: true })
+  mkdirSync(path.dirname(lockIn(dir)), { recursive: true, mode: 0o700 })
   writeFileSync(lockIn(dir), offlineReason)
 }
 
@@ -120,7 +123,7 @@ async function outcome(harness, payload, env) {
 
 async function withEnv(env, fn) {
   const saved = { ...process.env }
-  for (const key of Object.keys(process.env)) if (key.startsWith('LICH_') || key === 'TMPDIR') delete process.env[key]
+  for (const key of Object.keys(process.env)) if (key.startsWith('LICH_') || LOCK_ENV.has(key)) delete process.env[key]
   Object.assign(process.env, env)
   try {
     return await fn()
@@ -202,6 +205,20 @@ const CALLS = [
     harness: 'claude',
     payload: { session_id: 'p1', cwd: '/w', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: PUSH } },
     body: body({ tool: 'Bash', command: PUSH }),
+  },
+  {
+    // Measured on 2.1.353: Monitor runs its command and reaches the hook.
+    name: 'a Claude Code Monitor call',
+    harness: 'claude',
+    payload: { session_id: 'p1', cwd: '/w', hook_event_name: 'PreToolUse', tool_name: 'Monitor', tool_input: { command: PUSH, description: 'watch' } },
+    body: body({ tool: 'Monitor', command: PUSH }),
+  },
+  {
+    // Served on Windows only, unmeasured: the contract reads it as Bash.
+    name: 'a Claude Code PowerShell call',
+    harness: 'claude',
+    payload: { session_id: 'p1', cwd: '/w', hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: PUSH } },
+    body: body({ tool: 'PowerShell', command: PUSH }),
   },
   {
     name: 'a Claude Code MCP call',
@@ -355,6 +372,7 @@ for (const call of CALLS) {
 const NOT_ASKED = [
   ['claude', { session_id: 'p1', tool_name: 'Edit', tool_input: { file_path: '/w/a' } }],
   ['claude', { session_id: 'p1', tool_name: 'Bash', tool_input: { command: '  ' } }],
+  ['claude', { session_id: 'p1', tool_name: 'Monitor', tool_input: { url: 'wss://example.test/feed', description: 'a WebSocket' } }],
   ['codex', { session_id: 'p1', tool_name: 'apply_patch', tool_input: { command: 'git push' } }],
   ['antigravity', { conversationId: 'p1', toolCall: { name: 'view_file', args: { AbsolutePath: '/w/a' } } }],
   ['kiro', { session_id: 'p1', tool_name: 'fs_read', tool_input: { path: '/w/a' } }],
@@ -459,8 +477,17 @@ const HELD = [
   'command git push',
   'nohup git push',
   'time git push',
+  'g""it push',
+  "gi't' push",
+  '\\git push',
+  'sh -c git\\ push',
+  'GIT push',
+  'git.exe push',
+  '/usr/bin/GIT push',
+  'timeout --signal=KILL 5 git push',
 ]
-const NOT_HELD = ['make test', 'ls | grep gitignore', 'gitk', 'echo git push', 'nice make']
+// lich allows a `$(` inside double quotes, and reads `sudo -u git` as an option.
+const NOT_HELD = ['make test', 'ls | grep gitignore', 'gitk', 'echo git push', 'nice make', 'echo "$(git push)"', 'sudo -u git ls']
 
 for (const harness of HARNESSES) {
   test(`${harness}: lich not answering on a locked session refuses git, gh, glab and MCP merges with the reason the lock holds`, async () => {
@@ -521,11 +548,14 @@ test('a lich that never answers is given the 5 seconds the contract waits', asyn
 
 // ----------------------------------------------------------- registrations --
 
-// The matchers name the measured tools: Claude Code's and Cursor CLI's shells
-// and MCP spellings, Codex's. Antigravity's matches every tool, its check
-// sharing one command with the tool report and the subagent veto.
+// The matchers name the measured tools: Claude Code's shells (Monitor runs a
+// command too, PowerShell on Windows) and Cursor CLI's, both MCP spellings, and
+// Codex's, anchored so no other tool whose name merely holds one matches
+// (measured on Claude Code 2.1.353 and Cursor CLI 2026.11.19). Antigravity's
+// matches every tool, its check sharing one command with the tool report and
+// the subagent veto.
 test("each registration's matcher names the shell and MCP tools measured", () => {
-  assert.equal(accessEntry('hooks/hooks.json').matcher, 'Bash|Shell|mcp__.*|MCP:.*')
+  assert.equal(accessEntry('hooks/hooks.json').matcher, '^(Bash|Monitor|PowerShell|Shell|mcp__.*|MCP:.*)$')
   assert.equal(accessEntry('hooks/codex-hooks.json').matcher, 'Bash|mcp__.*')
   assert.equal(accessEntry('hooks.json').matcher, '')
 })
@@ -555,3 +585,96 @@ function fakeRequest(raw) {
     raw,
   }
 }
+
+// ------------------------------------------------------------ Monitor, deny --
+
+const PUSH_OFF = FIXTURES.find((c) => c.answer?.decision === 'deny' && c.bot?.push === false).answer
+const MONITOR = CALLS.find((c) => c.body.tool === 'Monitor').payload
+
+test('a Claude Code Monitor running git push is refused while push is off, and offline with the lock', async () => {
+  await withStub(async (stub) => {
+    assert.deepEqual(await outcome('claude', MONITOR, { ...lichEnv(stub.port), TMPDIR: freshTmp() }), { veto: PUSH_OFF.reason })
+  }, answering(PUSH_OFF))
+  assert.deepEqual(await unanswered('claude', MONITOR, null, true), { veto: OFFLINE_PT })
+})
+
+// A deny is a refusal even when lich gives no reason with it.
+for (const harness of HARNESSES) {
+  test(`${harness}: a deny with no reason refuses with offline_reason, or text of the plugin's own`, async () => {
+    for (const [answer, expected] of [
+      [{ decision: 'deny', reason: '', locked: true, offline_reason: OFFLINE_PT }, OFFLINE_PT],
+      [{ decision: 'deny', locked: true }, null],
+    ]) {
+      await withStub(async (stub) => {
+        const got = await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(stub.port), TMPDIR: freshTmp() })
+        if (expected) assert.deepEqual(got, { veto: expected })
+        else assert.match(got.veto ?? '', /^lich blocked this/)
+      }, answering(answer))
+    }
+  })
+}
+
+// ---------------------------------------------------------- lock directory --
+
+test('with XDG_RUNTIME_DIR set, the lock lives in its lich-bot-access', async () => {
+  for (const harness of HARNESSES) {
+    const runtime = freshTmp()
+    await withStub(async (stub) => {
+      await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(stub.port), TMPDIR: freshTmp(), XDG_RUNTIME_DIR: runtime })
+    }, answering({ decision: 'allow', locked: true, offline_reason: OFFLINE_PT }))
+    const file = path.join(runtime, 'lich-bot-access', LICH_SESSION_ID)
+    assert.equal(readFileSync(file, 'utf8'), OFFLINE_PT, harness)
+    assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700, harness)
+  }
+})
+
+// Group or others could rewrite a lock there, so it is neither read nor written.
+test('a lock directory others can write is no lock', async () => {
+  for (const harness of HARNESSES) {
+    const tmp = freshTmp()
+    lock(tmp, OFFLINE_PT)
+    chmodSync(path.dirname(lockIn(tmp)), 0o777)
+    const env = { TMPDIR: tmp }
+    const stub = await startStub()
+    await stub.close()
+    assert.deepEqual(await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(stub.port), ...env }), { allow: true }, harness)
+    await withStub(async (live) => {
+      await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(live.port), ...env })
+    }, answering({ decision: 'allow', locked: false }))
+    assert.equal(readFileSync(lockIn(tmp), 'utf8'), OFFLINE_PT, `${harness} touched a lock in a directory it does not own`)
+  }
+})
+
+test('a lock directory that is a symlink is no lock', async () => {
+  for (const harness of HARNESSES) {
+    const tmp = freshTmp()
+    const real = freshTmp()
+    writeFileSync(path.join(real, LICH_SESSION_ID), OFFLINE_PT)
+    symlinkSync(real, path.join(tmp, `lich-bot-access-${process.getuid()}`))
+    const stub = await startStub()
+    await stub.close()
+    assert.deepEqual(await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(stub.port), TMPDIR: tmp }), { allow: true }, harness)
+  }
+})
+
+// A symlink at the lock's own path is replaced, never written through, and
+// never read as a lock.
+test('a symlink planted at the lock path is not followed', async () => {
+  for (const harness of HARNESSES) {
+    const tmp = freshTmp()
+    lock(tmp)
+    const target = path.join(freshTmp(), 'victim')
+    writeFileSync(target, 'untouched')
+    rmSync(lockIn(tmp))
+    symlinkSync(target, lockIn(tmp))
+    const stub = await startStub()
+    await stub.close()
+    assert.deepEqual(await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(stub.port), TMPDIR: tmp }), { allow: true }, harness)
+    await withStub(async (live) => {
+      await outcome(harness, shellCallOf(harness).payload, { ...lichEnv(live.port), TMPDIR: tmp })
+    }, answering({ decision: 'allow', locked: true, offline_reason: OFFLINE_PT }))
+    assert.equal(readFileSync(target, 'utf8'), 'untouched', harness)
+    assert.ok(lstatSync(lockIn(tmp)).isFile(), `${harness} left the symlink in place`)
+    assert.equal(readFileSync(lockIn(tmp), 'utf8'), OFFLINE_PT, harness)
+  }
+})
