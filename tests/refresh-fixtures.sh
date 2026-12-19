@@ -50,11 +50,10 @@ curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/h
   -o "$here/fixtures/subagent-cards.jsonl"
 echo "refreshed subagent-cards.jsonl at $unreleased (unreleased)"
 
-# bot-access is a contract of its own, on lich's feat/bot-access-and-memory-diff
-# at f3e6d051 (lich#1388) and in no release yet, so it is read at that commit. Once a
-# release ships it, move tests/lich-ref to that release and put the file back in
-# the loop above.
-unreleased=f3e6d05154e04c2d03b6c69b13d992055ef7fdc1
+# bot-access is a contract of its own, merged in lich at 854606d3 (lich#1388)
+# and in no release yet, so it is read at that commit. Once a release ships it,
+# move tests/lich-ref to that release and put the file back in the loop above.
+unreleased=854606d3cbba5357fcbe39379c9883f311d51a0b
 curl -fsSL "https://raw.githubusercontent.com/lichdotdev/lich/$unreleased/docs/hooks/fixtures/bot-access.jsonl" \
   -o "$here/fixtures/bot-access.jsonl"
 echo "refreshed bot-access.jsonl at $unreleased (unreleased)"
