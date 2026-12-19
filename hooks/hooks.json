@@ -38,6 +38,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "^(Bash|Monitor|PowerShell|Shell|mcp__.*|MCP:.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/bot-access.sh\" claude",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

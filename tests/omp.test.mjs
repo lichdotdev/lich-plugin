@@ -192,8 +192,10 @@ test('a report without a session id at hand leaves the conversation out', async 
     emit('turn_start', { type: 'turn_start', timestamp: 0 }, ctxWith({ id: '' }))
     emit('tool_call', { type: 'tool_call', toolCallId: 'c', toolName: 'bash', input: { command: 'ls' } })
   })
-  assert.equal(requests.length, 2)
-  for (const request of requests) {
+  // The bash call also asks /bot-access, whose body always carries the field.
+  const reports = requests.filter((r) => r.url.startsWith('/hook?'))
+  assert.equal(reports.length, 2)
+  for (const request of reports) {
     const { body } = assertContractHonoured('/hook', request)
     assert.ok(!('provider_session_id' in body), `sent an empty conversation: ${request.raw}`)
   }

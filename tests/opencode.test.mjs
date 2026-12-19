@@ -328,7 +328,9 @@ test('a tool call inside a sub-session is not the card tool line', async () => {
     },
     { expected: 0 },
   )
-  assert.equal(requests.length, 0, `a sub-session put a tool on the card: ${requests[0]?.raw}`)
+  // Its bash call still asks /bot-access: the bot's lock holds in a sub-session too.
+  const reports = requests.filter((r) => r.url.startsWith('/hook?'))
+  assert.equal(reports.length, 0, `a sub-session put a tool on the card: ${reports[0]?.raw}`)
 })
 
 // ------------------------------------------------------------ client rules --

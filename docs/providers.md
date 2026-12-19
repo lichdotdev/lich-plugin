@@ -21,8 +21,9 @@ This repository is one plugin, packaged for each harness it supports:
 | `hooks/crush-hooks.json`        | Crush       | hook registration, merged by hand |
 | `hooks/report-*.sh`             | the four    | the reports themselves        |
 | `hooks/veto-subagent.sh`        | the four, Kiro CLI | the subagent veto ([subagent-cards.md](subagent-cards.md)) |
+| `hooks/bot-access.sh`           | the four, Kiro CLI | the bot's git access ([bot-access.md](bot-access.md)) |
 | `hooks/win-run.cmd`             | Codex       | runs a script on Windows      |
-| `hooks/win-veto.cmd`            | Codex       | runs a hook whose stdout is an answer (the veto, the edit note) on Windows, keeping it |
+| `hooks/win-veto.cmd`            | Codex       | runs a hook whose stdout is an answer (the vetoes, the edit note) on Windows, keeping it |
 | `opencode/lich.js`              | opencode    | the whole client, as a module |
 | `omp/lich.js`                   | omp         | the whole client, as a module |
 | `skills/`                       | all         | skills, same layout           |
