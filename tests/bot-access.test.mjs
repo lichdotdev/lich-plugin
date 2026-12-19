@@ -678,3 +678,28 @@ test('a symlink planted at the lock path is not followed', async () => {
     assert.equal(readFileSync(lockIn(tmp), 'utf8'), OFFLINE_PT, harness)
   }
 })
+
+// win-veto.cmd runs the script as `bash <script> codex`, outside POSIX mode:
+// with lich down and the session locked, Codex on Windows must still refuse.
+test('through plain bash, as win-veto.cmd runs it, a locked session still refuses offline', async () => {
+  const tmp = freshTmp()
+  lock(tmp, OFFLINE_PT)
+  const stub = await startStub()
+  const env = { ...lichEnv(stub.port), TMPDIR: tmp }
+  await stub.close()
+  const result = await new Promise((resolve) => {
+    const child = spawn('bash', [path.join(SPACED_ROOT, 'hooks', 'bot-access.sh'), 'codex'], {
+      cwd: SPACED_ROOT,
+      env: { ...BASE_ENV, CLAUDE_PLUGIN_ROOT: SPACED_ROOT, ...env },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (c) => (stdout += c))
+    child.stderr.on('data', (c) => (stderr += c))
+    child.stdin.end(JSON.stringify(shellCallOf('codex').payload))
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
+  })
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason, OFFLINE_PT)
+})

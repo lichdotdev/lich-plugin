@@ -75,6 +75,13 @@ body=$(printf '%s' "$payload" | jq -c --arg harness "$harness" --arg sid "$LICH_
 ' 2>/dev/null)
 [ -n "$body" ] || allow
 
+# The plugin's own reasons, for a deny lich gave none for and for a locked
+# session lich does not answer. Kept out of `${reason:-…}`: inside double quotes
+# bash outside POSIX mode, which is how win-veto.cmd runs this, reads the
+# apostrophes there as quotes and fails to parse the script.
+denied="lich blocked this: the person turned off part of this bot's git access. Do not try another way to do it; say what you would have run and leave it to the person."
+unchecked="lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person."
+
 deny() {
   case $harness in
     claude | codex)
@@ -156,7 +163,7 @@ if [ -n "$decision" ]; then
   [ "$(printf '%s' "$decision" | jq -r '.decision')" = deny ] || allow
   # A deny is a refusal even with no reason to give.
   reason=$(printf '%s' "$decision" | jq -j '[.reason, .offline_reason] | map(strings | select(. != "")) | first // empty')
-  deny "${reason:-lich blocked this: the person turned off part of this bot's git access. Do not try another way to do it; say what you would have run and leave it to the person.}"
+  deny "${reason:-$denied}"
 fi
 
 own_dir && [ -f "$lock" ] && [ ! -L "$lock" ] || allow
@@ -225,4 +232,4 @@ held=$(printf '%s' "$body" | holds)
 # lich writes the reason in the session's prompt language; a lock left by a lich
 # that sent none is empty, and this English stands in.
 reason=$(cat "$lock" 2>/dev/null)
-deny "${reason:-lich is not answering, so this bot's git access cannot be checked, and the person has turned some of it off. Do not try another way to do it; say what you would have run and leave it to the person.}"
+deny "${reason:-$unchecked}"

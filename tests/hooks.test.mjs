@@ -518,6 +518,25 @@ test("Codex's registration runs every hook through the wrapper on Windows", () =
   }
 })
 
+// win-run.cmd and win-veto.cmd hand a script to `bash`, which runs it outside
+// POSIX mode, where some lines sh parses are a syntax error (a quote inside
+// `${var:-…}` within double quotes opens a string there). A script that does
+// not parse dies before it answers, and the .cmd exits 0 anyway: on Codex that
+// is an allow. So every script a Windows line can launch must parse as bash.
+test('every script a Windows wrapper launches parses under plain bash', () => {
+  const json = JSON.parse(readFileSync(path.join(ROOT, 'hooks/codex-hooks.json'), 'utf8'))
+  const scripts = new Set(
+    Object.values(json.hooks)
+      .flatMap((groups) => groups.flatMap((g) => g.hooks))
+      .flatMap((hook) => [...hook.commandWindows.matchAll(/hooks\/([a-z-]+\.sh)/g)].map((m) => m[1])),
+  )
+  assert.ok(scripts.has('bot-access.sh') && scripts.has('veto-subagent.sh'))
+  for (const script of [...scripts, 'conversation-id.sh']) {
+    const result = spawnSync('bash', ['-n', path.join(ROOT, 'hooks', script)], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `bash cannot parse ${script}: ${result.stderr}`)
+  }
+})
+
 // Antigravity expands no plugin-root variable of any kind. It runs the command
 // through `sh -c` with the working directory set to the folder holding
 // hooks.json — which, for a plugin, is the plugin root — so the paths are
