@@ -428,7 +428,9 @@ for (const [harness, payload] of NOT_ASKED) {
           [],
         )
       },
-      { status: 200, body: JSON.stringify(DENY) },
+      // Only /subagent answers: the shell calls here also ask /bot-access,
+      // which must not read this deny as its own.
+      { status: (req) => (req.url.split('?')[0] === ENDPOINT ? 200 : 404), body: JSON.stringify(DENY) },
     )
   })
 }

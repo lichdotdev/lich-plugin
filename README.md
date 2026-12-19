@@ -7,6 +7,7 @@ The agent side of the [lich](https://github.com/lichdotdev/lich) integration. li
 - **session title** — names the card after the session's own title (`Stop`)
 - **session touched** — refreshes the card's git status right after file-mutating tools, and hands the model lich's note when another session wrote the same file minutes ago (`PostToolUse`)
 - **subagent cards** — turns the agent's own subagent call into a lich session, asking lich before the tool runs (`PreToolUse`, or the module's pre-tool event)
+- **bot access** — holds a bot's git switches (push branches, push tags, merge pull requests) on its sessions' shell and MCP calls, asking lich before the tool runs (`PreToolUse`, or the module's pre-tool event)
 
 The four reports are what Claude Code, Codex, Antigravity, opencode and omp send. **Crush reports two of them** — its session id and the git-status refresh (on `PostToolUse` from Crush v0.99.0, with the edit note) — and no state: none of its newer turn events was measured yet, and a state nothing can end is worse on a card than no state. **omp reports all four minus the bell**: no event of its own for "your turn" has been measured yet, so its card shows a spinner while the agent waits on you. [docs/providers.md](docs/providers.md) has the event mapping per harness.
 
@@ -32,6 +33,18 @@ with a note naming it that the hook hands to the model; on Antigravity and Kiro
 CLI, whose post-write hooks cannot show text, it arrives before the next model
 call or with the next prompt ([docs/session-touched.md](docs/session-touched.md)).
 
+On the same harnesses, a session that works for a **bot** asks lich before
+each shell command and MCP tool, and lich refuses the ones that would push a
+branch, push a tag or merge a pull request the person switched off for that
+bot, with a reason the model reads. Every session asks; which ones work for a
+bot is lich's call. When lich cannot be reached, a session lich last answered
+as locked still refuses git, gh and glab commands and MCP merge tools, with the
+reason lich left for that case. Where it does not hold: Cursor CLI's chat (ACP)
+runs no hooks, and its terminal holds only through the Claude Code install;
+opencode 2 is left out. Not measured: Kiro CLI over ACP (lich's chat) and
+`win-veto.cmd` on Windows. [docs/bot-access.md](docs/bot-access.md) has the
+check per harness.
+
 It also ships skills for the parts of lich you configure from inside a session:
 
 - **theme** (`/lich:theme` in Claude Code; on Codex and Antigravity the `theme` skill loads from its description; Cursor CLI loads it from the Claude Code install; lich copies it as `lich-theme` into opencode, where it is `/lich-theme`, oh-my-pi, Crush and Kiro CLI when it installs the plugin there): write, port or fix a lich color theme: the app tokens, the xterm palette, where the file goes, and a validator for the rules that otherwise fail silently
@@ -55,8 +68,9 @@ hooks/report-session-start.sh     # session-start hook
 hooks/report-title.sh             # session-title hook
 hooks/report-touched.sh           # session-touched hook
 hooks/veto-subagent.sh            # subagent-cards hook: lich's veto on a subagent call
-opencode/lich.js                  # opencode client: all four reports, the subagent veto and the seven tools, one module
-omp/lich.js                       # omp client: the reports and the subagent veto, one module
+hooks/bot-access.sh               # bot-access hook: lich's say on a shell or MCP call, for a bot's git switches
+opencode/lich.js                  # opencode client: all four reports, both vetoes and the seven tools, one module
+omp/lich.js                       # omp client: the reports and both vetoes, one module
 docs/                             # client-side docs, one per contract
 skills/theme/                     # theme skill: SKILL.md, template.json, validate.mjs
 skills/extension/                 # extension skill, manual only: SKILL.md, agents/openai.yaml
@@ -133,7 +147,8 @@ Crush has no plugin system either: its hooks live in your own `crush.json`. Clon
   "hooks": {
     "PreToolUse": [
       { "name": "lich session id", "command": "/home/you/src/lich-plugin/hooks/report-session-start.sh crush", "timeout": 5 },
-      { "name": "lich subagent cards", "matcher": "^agent$", "command": "/home/you/src/lich-plugin/hooks/veto-subagent.sh crush", "timeout": 15 }
+      { "name": "lich subagent cards", "matcher": "^agent$", "command": "/home/you/src/lich-plugin/hooks/veto-subagent.sh crush", "timeout": 15 },
+      { "name": "lich bot access", "command": "/home/you/src/lich-plugin/hooks/bot-access.sh crush", "timeout": 10 }
     ],
     "PostToolUse": [
       { "name": "lich git-status refresh", "matcher": "^(edit|multiedit|write|bash)$", "command": "/home/you/src/lich-plugin/hooks/report-touched.sh", "timeout": 5 }

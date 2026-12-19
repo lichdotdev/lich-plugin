@@ -28,8 +28,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "payload=$(cat); printf '%s' \"$payload\" | hooks/report-tool.sh; printf '%s' \"$payload\" | hooks/veto-subagent.sh antigravity || printf '{\"decision\":\"allow\"}'",
-            "timeout": 15
+            "command": "payload=$(cat); printf '%s' \"$payload\" | hooks/report-tool.sh; verdict=$(printf '%s' \"$payload\" | hooks/bot-access.sh antigravity); case $verdict in *'\"deny\"'*) printf '%s' \"$verdict\" ;; *) printf '%s' \"$payload\" | hooks/veto-subagent.sh antigravity || printf '{\"decision\":\"allow\"}' ;; esac",
+            "timeout": 20
           }
         ]
       }

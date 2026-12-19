@@ -38,6 +38,7 @@ export const FIXTURE_OF = {
   '/session-title': 'session-title',
   '/session-touched': 'session-touched',
   '/subagent': 'subagent-cards',
+  '/bot-access': 'bot-access',
 }
 
 const readFixture = (name) =>
@@ -131,6 +132,12 @@ export const REJECT_RULES = {
     'no tool': (b) => blank(b.tool),
     'not JSON': (b, raw) => !isJsonObject(raw),
   },
+  '/bot-access': {
+    'missing session_id': (b) => blank(b.session_id),
+    'missing tool': (b) => blank(b.tool),
+    'neither a command nor an MCP tool': (b) => blank(b.command) && blank(b.mcp_tool),
+    'not JSON': (b, raw) => !isJsonObject(raw),
+  },
 }
 
 export function isJsonObject(raw) {
@@ -178,9 +185,14 @@ const ANY_SHAPE = { '/hook': ['provider_session_id', 'model', 'window'] }
  * Fields whose value is whatever the provider gave, blank included, so only
  * their type is the shape. subagent-cards.md: `tool_use_id` is empty when the
  * provider gives none, `model` and `isolation` when the call asks for none, and
- * the conversation is the provider's to name.
+ * the conversation is the provider's to name. bot-access.md: a call carries
+ * `command` or `mcp_tool`, the other empty, and the conversation empty when the
+ * payload names none.
  */
-const FREE_TEXT = { '/subagent': ['provider_session_id', 'tool_use_id', 'model', 'isolation'] }
+const FREE_TEXT = {
+  '/subagent': ['provider_session_id', 'tool_use_id', 'model', 'isolation'],
+  '/bot-access': ['provider_session_id', 'command', 'mcp_tool'],
+}
 
 export function assertContractHonoured(endpoint, request) {
   assert.equal(

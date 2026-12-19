@@ -45,6 +45,17 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Bash|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/bot-access.sh\" codex",
+            "commandWindows": "\"${CLAUDE_PLUGIN_ROOT}/hooks/win-veto.cmd\" \"${CLAUDE_PLUGIN_ROOT}/hooks/bot-access.sh\" codex",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

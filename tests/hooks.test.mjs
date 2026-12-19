@@ -189,18 +189,19 @@ function splitVerdict(command) {
 }
 
 /**
- * Antigravity's `PreToolUse` runs the tool report and the subagent veto as one
- * command, so the tool call gets one verdict: how it would merge two is not
- * measured. Both read the one payload, which the command keeps in a variable.
- * The verdict is the veto's: for a call that starts no subagent it answers the
- * allow the fallback spells, which is the stdout asserted here. The veto has
- * its own suite (subagent.test.mjs).
+ * Antigravity's `PreToolUse` runs the tool report, the bot-access check and the
+ * subagent veto as one command, so the tool call gets one verdict: how it would
+ * merge several is not measured. All read the one payload, which the command
+ * keeps in a variable. A bot-access deny is the verdict; otherwise it is the
+ * subagent veto's: for a call that starts no subagent it answers the allow the
+ * fallback spells, which is the stdout asserted here. Both vetoes have their
+ * own suites (bot-access.test.mjs, subagent.test.mjs).
  */
 const ANTIGRAVITY_VETO_CHAIN =
-  /^payload=\$\(cat\); printf '%s' "\$payload" \| (hooks\/[a-z-]+\.sh); printf '%s' "\$payload" \| hooks\/veto-subagent\.sh antigravity \|\| printf '(.*)'$/
+  /^payload=\$\(cat\); printf '%s' "\$payload" \| (hooks\/[a-z-]+\.sh); verdict=\$\(printf '%s' "\$payload" \| hooks\/bot-access\.sh antigravity\); case \$verdict in \*'"deny"'\*\) printf '%s' "\$verdict" ;; \*\) printf '%s' "\$payload" \| hooks\/veto-subagent\.sh antigravity \|\| printf '(.*)' ;; esac$/
 
-/** The subagent veto is no report: subagent.test.mjs runs its registrations. */
-const VETO_SCRIPT = 'veto-subagent.sh'
+/** The two vetoes are no reports: their own suites run their registrations. */
+const VETO_SCRIPTS = ['veto-subagent.sh', 'bot-access.sh']
 
 
 function registrations() {
@@ -212,7 +213,7 @@ function registrations() {
     for (const [event, groups] of Object.entries(events)) {
       for (const group of groups) {
         for (const hook of hooksIn(group)) {
-          if (hook.command.includes(VETO_SCRIPT) && !ANTIGRAVITY_VETO_CHAIN.test(hook.command)) continue
+          if (VETO_SCRIPTS.some((v) => hook.command.includes(v)) && !ANTIGRAVITY_VETO_CHAIN.test(hook.command)) continue
           const script = Object.keys(SCRIPTS).find((s) => hook.command.includes(s))
           assert.ok(script, `unknown script in ${file}: ${hook.command}`)
           const command = hook.command.split(PLUGIN_ROOT_PLACEHOLDER).join(SPACED_ROOT)
@@ -505,15 +506,34 @@ test("Codex's registration runs every hook through the wrapper on Windows", () =
   assert.ok(hooks.length > 0)
   for (const hook of hooks) {
     assert.ok(hook.commandWindows, `no commandWindows for ${hook.command}`)
-    // The veto and the edit note are answers on stdout, which win-run.cmd
+    // The vetoes and the edit note are answers on stdout, which win-run.cmd
     // drops: win-veto.cmd keeps it.
-    const answers = hook.command.includes(VETO_SCRIPT) || hook.command.includes('report-touched.sh')
+    const answers = VETO_SCRIPTS.some((v) => hook.command.includes(v)) || hook.command.includes('report-touched.sh')
     const wrapper = answers ? 'win-veto.cmd' : 'win-run.cmd'
     assert.equal(
       hook.commandWindows,
       `"\${CLAUDE_PLUGIN_ROOT}/hooks/${wrapper}" ${hook.command}`,
       `commandWindows must wrap the command unchanged: ${hook.command}`,
     )
+  }
+})
+
+// win-run.cmd and win-veto.cmd hand a script to `bash`, which runs it outside
+// POSIX mode, where some lines sh parses are a syntax error (a quote inside
+// `${var:-…}` within double quotes opens a string there). A script that does
+// not parse dies before it answers, and the .cmd exits 0 anyway: on Codex that
+// is an allow. So every script a Windows line can launch must parse as bash.
+test('every script a Windows wrapper launches parses under plain bash', () => {
+  const json = JSON.parse(readFileSync(path.join(ROOT, 'hooks/codex-hooks.json'), 'utf8'))
+  const scripts = new Set(
+    Object.values(json.hooks)
+      .flatMap((groups) => groups.flatMap((g) => g.hooks))
+      .flatMap((hook) => [...hook.commandWindows.matchAll(/hooks\/([a-z-]+\.sh)/g)].map((m) => m[1])),
+  )
+  assert.ok(scripts.has('bot-access.sh') && scripts.has('veto-subagent.sh'))
+  for (const script of [...scripts, 'conversation-id.sh']) {
+    const result = spawnSync('bash', ['-n', path.join(ROOT, 'hooks', script)], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `bash cannot parse ${script}: ${result.stderr}`)
   }
 })
 
@@ -647,16 +667,19 @@ for (const registration of REGISTRATIONS) {
         stdin: stdinFor(registration),
       })
       assertHookSucceeded(result, registration.stdout ?? '')
-      assert.equal(stub.requests.length, 1, `sent ${stub.requests.length} requests, expected 1`)
+      // Antigravity's PreToolUse also runs the bot-access check on a shell
+      // call, which asks lich; that request has its own suite (bot-access.test.mjs).
+      const requests = stub.requests.filter((r) => r.url.split('?')[0] !== '/bot-access')
+      assert.equal(requests.length, 1, `sent ${requests.length} requests, expected 1`)
 
-      const { body } = assertHookHonoured(endpoint, stub.requests[0])
+      const { body } = assertHookHonoured(endpoint, requests[0])
       assert.equal(body.session_id, LICH_SESSION_ID)
       if (script === 'report-state.sh') {
         assert.equal(body.state, argument)
         // Only `waiting` carries a reason — lich drops it on every other state,
         // so sending one there would be noise the contract throws away.
         if (argument === 'waiting') assert.equal(body.reason, WAITING_REASON[provider])
-        else assert.ok(!('reason' in body), `${argument} sent a reason: ${stub.requests[0].raw}`)
+        else assert.ok(!('reason' in body), `${argument} sent a reason: ${requests[0].raw}`)
       }
       if (script === 'report-state.sh' || script === 'report-tool.sh') {
         // Names the conversation that fired the hook, so lich can drop a report

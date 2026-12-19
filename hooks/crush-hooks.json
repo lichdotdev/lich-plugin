@@ -11,6 +11,11 @@
         "matcher": "^agent$",
         "command": "\"<lich-plugin>/hooks/veto-subagent.sh\" crush",
         "timeout": 15
+      },
+      {
+        "name": "lich bot access",
+        "command": "\"<lich-plugin>/hooks/bot-access.sh\" crush",
+        "timeout": 10
       }
     ],
     "PostToolUse": [
